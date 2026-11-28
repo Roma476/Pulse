@@ -551,7 +551,7 @@ pub fn core_title(title: &str) -> String {
 }
 
 /// Words that mark a version people didn't ask for (unless the song's own title says so).
-pub const UNWANTED: [&str; 26] = [
+pub const UNWANTED: [&str; 29] = [
     "live",
     "cover",
     "remix",
@@ -573,6 +573,9 @@ pub const UNWANTED: [&str; 26] = [
     "type beat",
     "parody",
     "reaction",
+    "reacts",
+    "reacting",
+    "react",
     "mix",
     "rework",
     "extended",
@@ -1352,7 +1355,9 @@ fn audio_source(tools: &Tools, video_id: &str, quality: Quality) -> Result<Strea
 /// say): better to look again than to play it.
 pub(crate) fn is_wrong_video(track: &Track, json: &str) -> bool {
     let Ok(info) = serde_json::from_str::<VideoInfo>(json) else { return false };
-    info.title.is_some_and(|title| !title_matches(&track.title, &title))
+    // A saved link from before a filter existed (a reaction, a cover) is looked up again too.
+    let unwanted = |title: &str| !track.id.starts_with("imp:youtube:") && unwanted_version(&track.title, title);
+    info.title.is_some_and(|title| !title_matches(&track.title, &title) || unwanted(&title))
 }
 
 /// Like `audio_source`; with the song, a video that isn't it is refused.
@@ -1816,6 +1821,22 @@ mod tests {
         let remix = song("ericdoa", "search & destroy (Double A Remix)", 200);
         let results = vec![entry("r", "ericdoa - search & destroy (Double A Remix)", 200.0, "Double A")];
         assert_eq!(pick_best(&remix, &results).unwrap().id, "r");
+    }
+
+    #[test]
+    fn a_saved_reaction_video_is_looked_up_again() {
+        let t = song("rexv2", "KOUNT NOW KRY LATER", 190);
+        assert!(is_wrong_video(&t, r#"{"title":"savingfears reacts to rexv2 - KOUNT NOW KRY LATER","duration":215}"#));
+        assert!(!is_wrong_video(&t, r#"{"title":"rexv2 - KOUNT NOW KRY LATER","duration":190}"#));
+    }
+
+    #[test]
+    fn skips_reaction_videos() {
+        let t = song("rexv2", "KOUNT NOW KRY LATER", 190);
+        let reaction = entry("r", "savingfears reacts to rexv2 - KOUNT NOW KRY LATER", 215.0, "savingfears");
+        assert!(rank(&t, std::slice::from_ref(&reaction)).is_empty());
+        let real = entry("real", "KOUNT NOW KRY LATER", 190.0, "rexv2 - Topic");
+        assert_eq!(pick_best(&t, &[reaction, real]).unwrap().id, "real");
     }
 
     #[test]

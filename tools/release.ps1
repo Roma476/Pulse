@@ -34,6 +34,8 @@ if ($LASTEXITCODE) { throw "The signature doesn't match installer\update-key.pub
 
 $name = Split-Path $setup -Leaf
 Copy-Item $setup (Join-Path $SiteDir $name) -Force
+# The download buttons on the site always point at PulseSetup.exe: keep it the newest.
+Copy-Item $setup (Join-Path $SiteDir "PulseSetup.exe") -Force
 $manifest = [ordered]@{
     version   = $version
     installer = "https://listen2pulse.run.place/$name"
