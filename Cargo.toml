@@ -1,6 +1,6 @@
 [package]
 name = "pulse"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 description = "A fast, native music player written in Rust: any song, with info from Deezer and audio from YouTube"
 

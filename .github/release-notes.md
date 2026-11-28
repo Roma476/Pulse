@@ -1,6 +1,33 @@
 **Download `PulseSetup` below and run it** to install Pulse (no administrator password needed).
 Works on any 64-bit Windows 10 or 11 PC.
 
+## Pulse 1.5
+<!-- x: Search now knows your taste, links work everywhere, songs start sooner, SoundCloud steps in when YouTube has nothing that plays, and fewer wrong songs. The intro plays on every launch, even with Reduce motion on. -->
+
+**Search**
+- Search uses your library. Songs, artists and albums you like, follow or play often come first among results that match equally well.
+- Search for an artist and that artist comes first, then their songs, artists like them and names that match. Loose matches are gone ("yeat" no longer shows H.E.A.T). Artists you follow or play are added even when Deezer misses them.
+- "che" no longer puts The Chemical Brothers first: an artist named exactly what you typed stays on top.
+- Band names with "with" stay whole ("Colliding With Mars"), and opening an artist by name needs the exact name.
+
+**Links and lyrics**
+- Links work everywhere in the app. They did nothing before.
+- Open folder buttons open Explorer.
+- In the lyrics header, the title opens the album and the artist names open their pages.
+- A song with no lyrics no longer shows the Genius line and button.
+
+**Playback**
+- Songs start sooner: Pulse gets the next songs in a list ready, keeps a song's link after you play it, and downloads in six pieces at once.
+- Fewer wrong songs: a saved video whose title is another song is refused, and music videos stop winning over the song.
+- When YouTube has nothing that plays, Pulse tries SoundCloud and shows "Switching to SoundCloud".
+
+**Everything else**
+- The intro plays on every launch, in every mode. Reduce motion included.
+- The window no longer opens squashed.
+- Less memory: covers are kept at 640 px, and Pulse trims memory while it's in the background.
+- Ultra-low resource turns off hover highlights and hover animations.
+- The hardware acceleration setting is gone: Pulse always draws with the graphics card.
+
 ## Pulse 1.4
 <!-- x: Crop your profile picture and playlist covers, smarter search, lyrics when LRCLIB has none, cleaner sound, songs that start sooner, steadier skipping and a faster Liked Songs page. -->
 
