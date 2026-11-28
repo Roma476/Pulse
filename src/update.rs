@@ -30,8 +30,8 @@ const INSTALLER_HOSTS: [&str; 4] = [
 /// The public half of Pulse's release signing key (Ed25519). Same key as
 /// installer/update-key.pub.pem, which the release workflow checks signatures with.
 const PUBLIC_KEY: [u8; 32] = [
-    0x84, 0x90, 0x2c, 0x74, 0x7e, 0xd6, 0x58, 0x25, 0x85, 0xe7, 0x38, 0x2b, 0x43, 0xd4, 0x1a, 0xa0, 0x09, 0xa4, 0x94, 0x37, 0xf9, 0x72, 0x27, 0xa4,
-    0x29, 0x97, 0xab, 0x84, 0xc9, 0x99, 0x45, 0x05,
+    0xde, 0x93, 0x92, 0x41, 0x4d, 0xed, 0x05, 0xd1, 0x9c, 0xf7, 0xac, 0xd5, 0x23, 0x21, 0x15, 0xce,
+    0x0d, 0xc8, 0x0a, 0xa8, 0xf1, 0x57, 0x8e, 0xe8, 0x4e, 0x5f, 0xf3, 0xb2, 0x4f, 0xf3, 0x63, 0x0e,
 ];
 
 /// Where the release workflow puts the signature: a comment in the release notes,
@@ -260,8 +260,13 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// Whether `signature` is Pulse's release key's signature of `bytes`.
+#[cfg(test)]
 fn signature_ok(bytes: &[u8], signature: &[u8]) -> bool {
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, PUBLIC_KEY).verify(bytes, signature).is_ok()
+    signature_ok_with(&PUBLIC_KEY, bytes, signature)
+}
+
+fn signature_ok_with(key: &[u8], bytes: &[u8], signature: &[u8]) -> bool {
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(bytes, signature).is_ok()
 }
 
 /// Downloads the installer, checks it, and saves it in the temp folder.
@@ -291,6 +296,10 @@ fn download_checked(r: &Release, progress: &dyn Fn(f32)) -> Result<PathBuf, Stri
 /// The checks a downloaded installer must pass before it's run: the size and SHA-256
 /// GitHub lists, and the release key's signature.
 fn check_installer(r: &Release, bytes: &[u8]) -> Result<(), String> {
+    check_installer_with(&PUBLIC_KEY, r, bytes)
+}
+
+fn check_installer_with(key: &[u8], r: &Release, bytes: &[u8]) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     let tr = crate::i18n::tr;
     let signature = r.signature.as_deref().ok_or_else(|| tr("This release isn't signed, so Pulse won't install it by itself.").to_string())?;
@@ -304,7 +313,7 @@ fn check_installer(r: &Release, bytes: &[u8]) -> Result<(), String> {
             return Err(tr("The download doesn't match the release. It was not installed.").to_string());
         }
     }
-    if !signature_ok(bytes, signature) {
+    if !signature_ok_with(key, bytes, signature) {
         return Err(tr("The installer's signature isn't valid. It was not installed.").to_string());
     }
     Ok(())
@@ -339,25 +348,44 @@ mod tests {
         assert!(!is_newer("nonsense", "0.3.3"));
     }
 
-    #[test]
-    fn the_release_key_checks_signatures() {
-        // Signed with the release key by `openssl pkeyutl -sign -rawin`, as the workflow does.
-        let sig = test_signature();
-        assert!(signature_ok(b"Pulse update signature test", &sig));
-        assert!(!signature_ok(b"Pulse update signature test!", &sig), "a changed file fails");
-        let mut bad = sig.clone();
-        bad[0] ^= 1;
-        assert!(!signature_ok(b"Pulse update signature test", &bad), "a changed signature fails");
+    /// A throwaway key pair for the tests: the real private key is never in the repo.
+    fn test_key() -> ring::signature::Ed25519KeyPair {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap()
     }
 
-    fn test_signature() -> Vec<u8> {
-        let hex = "64504ff71a066e50e2deb401d05b6cc7ad6c6cde149ac9e7468547e9bdc42278dcf644190e9556894d4941c2b67f84931a98e1212435a8297efac7b61237e708";
-        (0..64).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect()
+    fn test_signature(file: &[u8]) -> Vec<u8> {
+        test_key().sign(file).as_ref().to_vec()
+    }
+
+    #[test]
+    fn the_built_in_key_is_the_one_in_the_repo() {
+        use base64::Engine;
+        let pem = include_str!("../installer/update-key.pub.pem");
+        let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        let der = base64::engine::general_purpose::STANDARD.decode(body).unwrap();
+        assert_eq!(&der[der.len() - 32..], PUBLIC_KEY, "update.rs and installer/update-key.pub.pem must hold the same key");
+    }
+
+    #[test]
+    fn keys_check_signatures() {
+        use ring::signature::KeyPair;
+        let key = test_key();
+        let public = key.public_key().as_ref();
+        let sig = test_signature(b"Pulse update signature test");
+        assert!(signature_ok_with(public, b"Pulse update signature test", &sig));
+        assert!(!signature_ok_with(public, b"Pulse update signature test!", &sig), "a changed file fails");
+        let mut bad = sig.clone();
+        bad[0] ^= 1;
+        assert!(!signature_ok_with(public, b"Pulse update signature test", &bad), "a changed signature fails");
+        assert!(!signature_ok(b"Pulse update signature test", &sig), "another key's signature fails with the built-in key");
     }
 
     #[test]
     fn only_an_untouched_signed_installer_passes() {
+        use ring::signature::KeyPair;
         use sha2::{Digest, Sha256};
+        let key = test_key();
+        let public = key.public_key().as_ref();
         let file = b"Pulse update signature test";
         let digest: String = Sha256::digest(file).iter().map(|b| format!("{b:02x}")).collect();
         let release = Release {
@@ -367,18 +395,19 @@ mod tests {
             installer_name: "PulseSetup-9.9.9.exe".into(),
             size: file.len() as u64,
             digest: Some(format!("sha256:{digest}")),
-            signature: Some(test_signature()),
+            signature: Some(test_signature(file)),
         };
-        assert!(check_installer(&release, file).is_ok());
-        assert!(check_installer(&release, b"Pulse update signature tes").is_err(), "wrong size");
-        assert!(check_installer(&release, b"Pulse update signature tesT").is_err(), "changed file, same size");
+        let check = |r: &Release, bytes: &[u8]| check_installer_with(public, r, bytes);
+        assert!(check(&release, file).is_ok());
+        assert!(check(&release, b"Pulse update signature tes").is_err(), "wrong size");
+        assert!(check(&release, b"Pulse update signature tesT").is_err(), "changed file, same size");
         let no_digest = Release { digest: None, ..release.clone() };
-        assert!(check_installer(&no_digest, file).is_ok());
-        assert!(check_installer(&no_digest, b"Pulse update signature tesT").is_err(), "the signature alone catches it");
+        assert!(check(&no_digest, file).is_ok());
+        assert!(check(&no_digest, b"Pulse update signature tesT").is_err(), "the signature alone catches it");
         let wrong_digest = Release { digest: Some("sha256:00".into()), ..release.clone() };
-        assert!(check_installer(&wrong_digest, file).is_err());
+        assert!(check(&wrong_digest, file).is_err());
         let unsigned = Release { signature: None, ..release };
-        assert!(check_installer(&unsigned, file).is_err(), "never run an unsigned file");
+        assert!(check(&unsigned, file).is_err(), "never run an unsigned file");
     }
 
     #[test]
