@@ -1,8 +1,9 @@
-//! Updates: once a day Pulse asks GitHub for the newest release. When there's a newer
-//! one, it can download the installer, check it, and run it. Pulse restarts after.
+//! Updates: once a day Pulse asks for the newest release: first Pulse's own site
+//! (latest.json), then its mirror, then GitHub. When there's a newer one, it can
+//! download the installer, check it, and run it. Pulse restarts after.
 //!
-//! An installer is only run when two checks pass. Its SHA-256 must match the one GitHub
-//! lists for the file. And it must carry a valid signature made with Pulse's release
+//! An installer is only run when two checks pass. Its SHA-256 must match the one the
+//! release lists for the file. And it must carry a valid signature made with Pulse's release
 //! key: the release workflow signs every installer, and the matching public key is
 //! built into Pulse. A file changed anywhere on the way fails the signature check and
 //! is never run. Pulse then offers the release page instead.
@@ -13,6 +14,18 @@ use std::sync::{Arc, Mutex};
 
 const LATEST: &str = "https://api.github.com/repos/mercy123xz/Pulse/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/mercy123xz/Pulse/releases/latest";
+
+/// Pulse's own update file, tried in this order before GitHub. See site/latest.json.
+const MANIFESTS: [&str; 2] = ["https://listen2pulse.run.place/latest.json", "https://pulse-player-a4c.pages.dev/latest.json"];
+const SITE_PAGE: &str = "https://listen2pulse.run.place/download/";
+
+/// Installers may only come from these places. The signature is checked as well.
+const INSTALLER_HOSTS: [&str; 4] = [
+    "https://github.com/mercy123xz/Pulse/releases/download/",
+    "https://listen2pulse.run.place/",
+    "https://www.listen2pulse.run.place/",
+    "https://pulse-player-a4c.pages.dev/",
+];
 
 /// The public half of Pulse's release signing key (Ed25519). Same key as
 /// installer/update-key.pub.pem, which the release workflow checks signatures with.
@@ -85,7 +98,7 @@ impl Updater {
         self.rx.is_some()
     }
 
-    /// Asks GitHub for the newest release.
+    /// Asks for the newest release.
     pub fn check(&mut self, ctx: &egui::Context) {
         if self.busy() {
             return;
@@ -164,15 +177,49 @@ impl Updater {
     }
 }
 
-/// The newest release on GitHub (not drafts or pre-releases), if it has an installer.
+/// The newest release, if it has an installer: Pulse's own update file first, then GitHub.
 fn latest() -> Result<Option<Release>, String> {
     // Developer check: PULSE_DEBUG_RELEASE=<file> reads the answer from a file.
     if let Some(file) = std::env::var_os("PULSE_DEBUG_RELEASE") {
-        return parse_release(&std::fs::read_to_string(file).map_err(|e| e.to_string())?);
+        return parse_any(&std::fs::read_to_string(file).map_err(|e| e.to_string())?);
     }
-    let mut resp = crate::net::api().get(LATEST).header("Accept", "application/vnd.github+json").call().map_err(crate::net::friendly_error)?;
-    let body = resp.body_mut().with_config().limit(4 * 1024 * 1024).read_to_string().map_err(|e| format!("Couldn't read GitHub's answer ({e})"))?;
-    parse_release(&body)
+    for url in MANIFESTS {
+        if let Ok(release) = get(url, "application/json").and_then(|body| parse_manifest(&body)) {
+            return Ok(release);
+        }
+    }
+    parse_release(&get(LATEST, "application/vnd.github+json")?)
+}
+
+fn get(url: &str, accept: &str) -> Result<String, String> {
+    let mut resp = crate::net::api().get(url).header("Accept", accept).call().map_err(crate::net::friendly_error)?;
+    resp.body_mut().with_config().limit(4 * 1024 * 1024).read_to_string().map_err(|e| format!("Couldn't read the update answer ({e})"))
+}
+
+/// Either kind of answer: Pulse's own file or GitHub's.
+fn parse_any(json: &str) -> Result<Option<Release>, String> {
+    if json.contains("\"installer\"") { parse_manifest(json) } else { parse_release(json) }
+}
+
+/// Pulse's own update file: {"version", "installer", "name", "size", "sha256", "signature"}.
+fn parse_manifest(json: &str) -> Result<Option<Release>, String> {
+    use base64::Engine;
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "The update file didn't make sense".to_string())?;
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let (version, installer_url) = (text("version").trim_start_matches('v').to_string(), text("installer"));
+    if version.is_empty() || installer_url.is_empty() {
+        return Err("The update file is incomplete".into());
+    }
+    let sha = text("sha256");
+    Ok(Some(Release {
+        version,
+        page: v["page"].as_str().unwrap_or(SITE_PAGE).to_string(),
+        installer_name: v["name"].as_str().map_or_else(|| installer_url.rsplit('/').next().unwrap_or_default().to_string(), str::to_owned),
+        installer_url,
+        size: v["size"].as_u64().unwrap_or(0),
+        digest: (!sha.is_empty()).then(|| format!("sha256:{sha}")),
+        signature: base64::engine::general_purpose::STANDARD.decode(text("signature")).ok().filter(|s| s.len() == 64),
+    }))
 }
 
 fn parse_release(json: &str) -> Result<Option<Release>, String> {
@@ -222,8 +269,8 @@ fn download_checked(r: &Release, progress: &dyn Fn(f32)) -> Result<PathBuf, Stri
     if r.signature.is_none() {
         return Err(crate::i18n::tr("This release isn't signed, so Pulse won't install it by itself.").to_string());
     }
-    // Only GitHub's own addresses: the file must come from the release.
-    if !r.installer_url.starts_with("https://github.com/mercy123xz/Pulse/releases/download/") {
+    // Only Pulse's own addresses: the release page on GitHub or Pulse's site.
+    if !INSTALLER_HOSTS.iter().any(|h| r.installer_url.starts_with(h)) {
         return Err(crate::i18n::tr("The installer isn't on Pulse's release page, so Pulse won't run it.").to_string());
     }
     let bytes = crate::net::download(&r.installer_url, |done, total| {
@@ -234,7 +281,7 @@ fn download_checked(r: &Release, progress: &dyn Fn(f32)) -> Result<PathBuf, Stri
     let dir = std::env::temp_dir().join("pulse-update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the update ({e})"))?;
-    // The name comes from GitHub: keep only plain characters.
+    // The name comes from the release: keep only plain characters.
     let name: String = r.installer_name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
     let path = dir.join(if name.ends_with(".exe") { name } else { "PulseSetup.exe".into() });
     std::fs::write(&path, &bytes).map_err(|e| format!("Couldn't save the update ({e})"))?;
@@ -332,6 +379,30 @@ mod tests {
         assert!(check_installer(&wrong_digest, file).is_err());
         let unsigned = Release { signature: None, ..release };
         assert!(check_installer(&unsigned, file).is_err(), "never run an unsigned file");
+    }
+
+    #[test]
+    fn reads_pulses_own_update_file() {
+        let sig = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7u8; 64]);
+        let json = format!(
+            r#"{{"version":"1.6.0","installer":"https://listen2pulse.run.place/PulseSetup-1.6.0.exe","size":99,"sha256":"ab","signature":"{sig}"}}"#
+        );
+        let r = parse_manifest(&json).unwrap().unwrap();
+        assert_eq!((r.version.as_str(), r.size, r.installer_name.as_str()), ("1.6.0", 99, "PulseSetup-1.6.0.exe"));
+        assert!(r.signed() && r.digest.as_deref() == Some("sha256:ab") && r.page == SITE_PAGE);
+        assert!(parse_any(&json).unwrap().is_some(), "the debug path reads either kind");
+        assert!(!parse_manifest(&json.replace(&sig, "AAAA")).unwrap().unwrap().signed(), "a bad signature is no signature");
+        assert!(parse_manifest(r#"{"version":"1.6.0"}"#).is_err());
+        assert!(parse_manifest("<html>").is_err(), "a broken answer falls through to the next address");
+    }
+
+    #[test]
+    fn installers_only_come_from_pulses_own_addresses() {
+        let ok = |u: &str| INSTALLER_HOSTS.iter().any(|h| u.starts_with(h));
+        assert!(ok("https://listen2pulse.run.place/PulseSetup-1.6.0.exe"));
+        assert!(ok("https://github.com/mercy123xz/Pulse/releases/download/v1.6.0/PulseSetup-1.6.0.exe"));
+        assert!(!ok("https://listen2pulse.run.place.evil.com/PulseSetup.exe"));
+        assert!(!ok("https://evil.com/https://listen2pulse.run.place/PulseSetup.exe"));
     }
 
     #[test]
