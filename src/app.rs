@@ -1354,12 +1354,8 @@ impl App {
                 Some(s) => format!("@{}", s.username),
                 None => app.saved.profile.name.trim().to_string(),
             };
-            // Only "Reduce motion" skips it; Gaming and Ultra-low modes still play it.
-            let still = app.saved.settings.reduce_motion;
-            app.intro = Some(crate::ui::intro::Intro::for_launch(!app.saved.intro_seen, still, name));
-            if still {
-                app.saved.intro_seen = true;
-            }
+            // Every mode plays it, "Reduce motion" too.
+            app.intro = Some(crate::ui::intro::Intro::for_launch(!app.saved.intro_seen, name));
         }
         // The first time Pulse opens (and once after updating): offer an account. The local
         // profile window comes after, if you choose "Not now".
@@ -1394,7 +1390,7 @@ impl App {
                 "settings" => Route::Settings,
                 "liked-albums" => Route::LikedAlbums,
                 "intro" | "welcome" => {
-                    app.intro = Some(crate::ui::intro::Intro::for_launch(page == "intro", false, "@mercy".into()));
+                    app.intro = Some(crate::ui::intro::Intro::for_launch(page == "intro", "@mercy".into()));
                     Route::Home
                 }
                 "pick-artists" => {

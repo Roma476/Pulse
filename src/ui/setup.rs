@@ -158,8 +158,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if finished {
         app.saved.setup_done = true;
         app.save_now = true;
-        let still = app.saved.settings.reduce_motion;
-        app.intro = Some(crate::ui::intro::Intro::for_launch(true, still, String::new()));
+        app.intro = Some(crate::ui::intro::Intro::for_launch(true, String::new()));
     } else {
         app.setup = Some(s);
     }

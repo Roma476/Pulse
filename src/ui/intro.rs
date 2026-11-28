@@ -3,8 +3,8 @@
 //! the window, and the app is behind it. Every launch after that: a small "Welcome back,
 //! @you" in the middle of the window for a moment.
 //!
-//! A click or a key skips either one. With "Reduce motion" there's no intro, only the
-//! welcome. Gaming and Ultra-low modes still play it: it's two seconds at startup.
+//! A click or a key skips either one. Every mode plays it ("Reduce motion", Gaming and
+//! Ultra-low too): it's two seconds at startup.
 //!
 //! The intro keeps its own clock that moves at most a twentieth of a second per frame,
 //! so a slow start (the window appearing, the library loading) can't make it run out
@@ -55,14 +55,9 @@ impl Clock {
 }
 
 impl Intro {
-    /// What to show as Pulse opens: the intro (then "Welcome back" if you've been here
-    /// before), or only "Welcome back" with "Reduce motion" on.
-    pub fn for_launch(first: bool, still: bool, name: String) -> Self {
-        if still {
-            Intro::Welcome { clock: Clock::default(), name }
-        } else {
-            Intro::First { clock: Clock::default(), played: false, back: (!first).then_some(name) }
-        }
+    /// What to show as Pulse opens: the intro, then "Welcome back" if you've been here before.
+    pub fn for_launch(first: bool, name: String) -> Self {
+        Intro::First { clock: Clock::default(), played: false, back: (!first).then_some(name) }
     }
 }
 
