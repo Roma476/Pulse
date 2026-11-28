@@ -38,12 +38,12 @@ Copy-Item $setup (Join-Path $SiteDir $name) -Force
 Copy-Item $setup (Join-Path $SiteDir "PulseSetup.exe") -Force
 $manifest = [ordered]@{
     version   = $version
-    installer = "https://listen2pulse.run.place/$name"
+    installer = "https://www.listen2pulse.run.place/$name"
     name      = $name
     size      = (Get-Item $setup).Length
     sha256    = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
     signature = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sig))
-    page      = "https://listen2pulse.run.place/download/"
+    page      = "https://www.listen2pulse.run.place/download/"
 }
 if ($Notice) { $manifest.notice = $Notice }
 # No byte-order mark: Pulse's JSON reader rejects one.
@@ -53,4 +53,4 @@ Write-Host "Wrote $name and latest.json for $version in $SiteDir" -ForegroundCol
 if ($NoDeploy) { return }
 npx wrangler pages deploy $SiteDir --project-name $Project --branch main
 if ($LASTEXITCODE) { throw "Upload failed (run 'npx wrangler login' once if it asks you to sign in)" }
-Write-Host "Live: https://listen2pulse.run.place/latest.json" -ForegroundColor Green
+Write-Host "Live: https://www.listen2pulse.run.place/latest.json" -ForegroundColor Green

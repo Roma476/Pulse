@@ -16,8 +16,8 @@ const LATEST: &str = "https://api.github.com/repos/mercy123xz/Pulse/releases/lat
 pub const RELEASES_PAGE: &str = "https://github.com/mercy123xz/Pulse/releases/latest";
 
 /// Pulse's own update file, tried in this order before GitHub. See site/latest.json.
-const MANIFESTS: [&str; 2] = ["https://listen2pulse.run.place/latest.json", "https://pulse-player-a4c.pages.dev/latest.json"];
-const SITE_PAGE: &str = "https://listen2pulse.run.place/download/";
+const MANIFESTS: [&str; 2] = ["https://www.listen2pulse.run.place/latest.json", "https://pulse-player-a4c.pages.dev/latest.json"];
+const SITE_PAGE: &str = "https://www.listen2pulse.run.place/download/";
 
 /// Installers may only come from these places. The signature is checked as well.
 const INSTALLER_HOSTS: [&str; 4] = [
