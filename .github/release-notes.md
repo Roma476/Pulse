@@ -1,6 +1,18 @@
 **Download `PulseSetup` below and run it** to install Pulse (no administrator password needed).
 Works on any 64-bit Windows 10 or 11 PC.
 
+## Pulse 1.6
+<!-- x: quiet -->
+
+**Sign in**
+- Sign in with Discord, on the website and in the app. Sign-up asks for a username, birthday and password, so you can also sign in with your email and password.
+
+**Updates**
+- Pulse checks its own site for updates first and GitHub second. Every update is checked against a signature before it installs.
+
+**Playback**
+- Reaction videos are skipped, and saved videos are checked for them too.
+
 ## Pulse 1.5
 <!-- x: Search now knows your taste, links work everywhere, songs start sooner, SoundCloud steps in when YouTube has nothing that plays, and fewer wrong songs. The intro plays on every launch, even with Reduce motion on. -->
 
