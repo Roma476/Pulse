@@ -60,9 +60,12 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
     let mut close = false;
     let mut submit = false;
     let mut app_sign_out = false;
+    let mut app_discord = false;
     let mode = d.mode;
     let welcome = d.welcome;
     let required = d.required;
+    let discord_wait = d.discord_wait;
+    let has_pw = account::session().is_none_or(|s| s.has_password);
     let modal = egui::Modal::new(egui::Id::new("account")).frame(dialog_frame()).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -79,7 +82,10 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
             }
             AccountMode::SignIn => ("Sign in to Pulse", "Welcome back."),
             AccountMode::SignUp => ("Create a Pulse account", "Share playlists and have a public profile. Your library stays on this computer."),
+            AccountMode::Password if !has_pw => ("Add a password", "So you can also sign in with your username or email, here and on the website."),
             AccountMode::Password => ("Change password", "You'll stay signed in here and be signed out everywhere else."),
+            AccountMode::DiscordNew => ("Almost there", "Pick a username and a password to finish. Then you can sign in with Discord or with your password. Pulse accounts are for people 13 and older: your birthday is only checked, never saved."),
+            AccountMode::DiscordOff => ("Disconnect Discord", "You'll sign in with your username and password instead."),
             AccountMode::Delete => (
                 "Delete your account",
                 "This deletes your account, your public profile and every playlist you made public. Your library on this computer stays. This can't be undone.",
@@ -106,9 +112,22 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
             });
             ui.add_space(14.0);
         }
-        if matches!(mode, AccountMode::SignIn | AccountMode::SignUp | AccountMode::Forgot) {
+        if matches!(mode, AccountMode::SignIn | AccountMode::SignUp) {
+            if discord_wait {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(tr("Finish signing in with Discord in your browser, then come back here.")).font(regular(12.5)).color(pal().text_muted));
+                });
+            } else if ui.add_enabled_ui(!busy, |ui| icon_pill(ui, egui_phosphor::fill::DISCORD_LOGO, "Continue with Discord")).inner.clicked() {
+                app_discord = true;
+            }
+            ui.add_space(14.0);
+            ui.label(RichText::new(tr("or")).font(regular(12.0)).color(pal().text_faint));
+            ui.add_space(14.0);
+        }
+        if matches!(mode, AccountMode::SignIn | AccountMode::SignUp | AccountMode::Forgot | AccountMode::DiscordNew) {
             let (label, hint) = match mode {
-                AccountMode::SignUp => ("Username", "3–20 letters, numbers, _ or ."),
+                AccountMode::SignUp | AccountMode::DiscordNew => ("Username", "3–20 letters, numbers, _ or ."),
                 _ => ("Username or email", ""),
             };
             let r = field(ui, label, &mut d.username, false, "user", hint);
@@ -144,12 +163,27 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
                 submit |= enter(ui, &r);
             }
             AccountMode::Password => {
-                field(ui, "Current password", &mut d.password, true, "old", "");
+                if has_pw {
+                    field(ui, "Current password", &mut d.password, true, "old", "");
+                }
                 let r = field(ui, "New password", &mut d.password2, true, "new", "At least 8 characters");
                 submit |= enter(ui, &r);
             }
-            AccountMode::Delete => {
+            AccountMode::Delete if !has_pw => {
+                let r = field(ui, "Your username", &mut d.password, false, "del", "Type it to make sure it's you");
+                submit |= enter(ui, &r);
+            }
+            AccountMode::Delete | AccountMode::DiscordOff => {
                 let r = field(ui, "Your password", &mut d.password, true, "del", "To make sure it's you");
+                submit |= enter(ui, &r);
+            }
+            AccountMode::DiscordNew => {
+                field(ui, "Birthday", &mut d.birthday, false, "birthday", birthday_hint());
+                if d.discord.as_ref().is_some_and(|n| n.needs_email) {
+                    field(ui, "Email", &mut d.email, false, "email", "Only for resetting your password. Never shown.");
+                }
+                field(ui, "Password", &mut d.password, true, "pass", "At least 8 characters");
+                let r = field(ui, "Password again", &mut d.password2, true, "pass2", "");
                 submit |= enter(ui, &r);
             }
             AccountMode::Bio => {
@@ -220,8 +254,11 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
                 let label = match mode {
                     AccountMode::SignIn => "Sign in",
                     AccountMode::SignUp => "Create account",
+                    AccountMode::Password if !has_pw => "Add password",
                     AccountMode::Password => "Change password",
                     AccountMode::Delete => "Delete account",
+                    AccountMode::DiscordNew => "Create account",
+                    AccountMode::DiscordOff => "Disconnect",
                     AccountMode::Bio | AccountMode::Email => "Save",
                     AccountMode::Forgot => "Send code",
                     AccountMode::Reset => "Set password",
@@ -238,8 +275,11 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
                 } else {
                     "Cancel"
                 };
-                if dialog_button(ui, tr(cancel), false, !busy).clicked() {
+                if dialog_button(ui, tr(cancel), false, !busy || discord_wait).clicked() {
                     close = true;
+                    if discord_wait {
+                        account::discord_cancel();
+                    }
                     if required {
                         app_sign_out = true;
                     }
@@ -259,7 +299,10 @@ pub fn account_dialog(app: &mut App, ctx: &egui::Context) {
         return;
     }
     // An account without an email can't wave the window away (only "Sign out" closes it).
-    if (close || (modal.should_close() && !required)) && app.account_busy == 0 {
+    if app_discord {
+        app.discord_job(ctx, false);
+    }
+    if (close || (modal.should_close() && !required)) && (app.account_busy == 0 || discord_wait) {
         app.account_dialog = None;
         // "Not now" on the welcome: the profile window (name, picture) comes next, as before.
         if welcome && app.saved.profile.created == 0 && !app.saved.profile.skipped {
@@ -272,8 +315,9 @@ fn submit_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(d) = &mut app.account_dialog else { return };
     let (user, pass, pass2, bio) = (d.username.trim().to_lowercase(), d.password.clone(), d.password2.clone(), d.bio.trim().to_string());
     let (email, code) = (d.email.trim().to_lowercase(), d.code.clone());
+    let needs_email = d.discord.as_ref().is_some_and(|n| n.needs_email);
     d.note = None;
-    let birthdate = if d.mode == AccountMode::SignUp {
+    let birthdate = if matches!(d.mode, AccountMode::SignUp | AccountMode::DiscordNew) {
         match account::check_birthday(&d.birthday, month_first()) {
             Ok(b) => b,
             Err(e) => {
@@ -287,20 +331,21 @@ fn submit_dialog(app: &mut App, ctx: &egui::Context) {
     // Checks the server would make anyway, said straight away.
     let local_error = match d.mode {
         AccountMode::SignIn if user.is_empty() || pass.is_empty() => Some("Enter your username or email, and your password."),
-        AccountMode::SignUp if user.len() < 3 => Some("Usernames are 3 to 20 characters."),
-        AccountMode::SignUp if !account::valid_username(&user) => Some("Usernames can use letters, numbers, _ and . only."),
+        AccountMode::SignUp | AccountMode::DiscordNew if user.len() < 3 => Some("Usernames are 3 to 20 characters."),
+        AccountMode::SignUp | AccountMode::DiscordNew if !account::valid_username(&user) => Some("Usernames can use letters, numbers, _ and . only."),
         AccountMode::SignUp | AccountMode::Email if email.is_empty() => Some("Enter your email address."),
-        AccountMode::SignUp | AccountMode::Email if !account::valid_email(&email) => Some("That email address doesn't look right."),
+        AccountMode::DiscordNew if needs_email && email.is_empty() => Some("Enter your email address."),
+        AccountMode::SignUp | AccountMode::Email | AccountMode::DiscordNew if !email.is_empty() && !account::valid_email(&email) => Some("That email address doesn't look right."),
         AccountMode::Email if pass.is_empty() => Some("Enter your password."),
         AccountMode::Forgot if user.is_empty() => Some("Enter your username or email address."),
         AccountMode::Reset if code.len() != 6 => Some("Enter the 6-digit code from the email."),
         AccountMode::Reset if pass.chars().count() < 8 => Some("Passwords need at least 8 characters."),
         AccountMode::Reset if pass != pass2 => Some("The two passwords don't match."),
-        AccountMode::SignUp | AccountMode::Password if (if d.mode == AccountMode::SignUp { &pass } else { &pass2 }).chars().count() < 8 => {
+        AccountMode::SignUp | AccountMode::DiscordNew | AccountMode::Password if (if d.mode == AccountMode::Password { &pass2 } else { &pass }).chars().count() < 8 => {
             Some("Passwords need at least 8 characters.")
         }
-        AccountMode::SignUp if pass != pass2 => Some("The two passwords don't match."),
-        AccountMode::Delete if pass.is_empty() => Some("Enter your password."),
+        AccountMode::SignUp | AccountMode::DiscordNew if pass != pass2 => Some("The two passwords don't match."),
+        AccountMode::Delete | AccountMode::DiscordOff if pass.is_empty() => Some("Enter your password."),
         _ => None,
     };
     if let Some(e) = local_error {
@@ -320,6 +365,13 @@ fn submit_dialog(app: &mut App, ctx: &egui::Context) {
             account::change_password(&pass, &pass2).map(|_| AccountDone::Done { message: tr("Password changed").to_string(), reload: None })
         }),
         AccountMode::Delete => app.account_job(ctx, move || account::delete_account(&pass).map(|_| AccountDone::Deleted)),
+        AccountMode::DiscordOff => app.account_job(ctx, move || {
+            account::discord_disconnect(&pass).map(|_| AccountDone::Done { message: tr("Discord disconnected").to_string(), reload: None })
+        }),
+        AccountMode::DiscordNew => {
+            let Some(n) = d.discord.clone() else { return };
+            app.account_job(ctx, move || account::discord_finish(&n, &user, &email, &birthdate, &pass).map(AccountDone::SignedIn))
+        }
         AccountMode::Bio => {
             app.account_job(ctx, move || account::set_bio(&bio).map(|_| AccountDone::Done { message: tr("Profile saved").to_string(), reload }))
         }
@@ -537,16 +589,32 @@ pub fn account_settings(app: &mut App, ui: &mut Ui, row: Row) {
             });
             let email = if s.email.is_empty() { tr("None yet. Add one so you can reset your password.").to_string() } else { s.email.clone() };
             row(ui, tr("Email"), &email, &mut |ui| {
-                if ui.button(tr(if s.email.is_empty() { "Add email" } else { "Change email" })).clicked() {
+                // Changing it asks for the password: an account made with Discord adds one first.
+                if ui.add_enabled(s.has_password, egui::Button::new(tr(if s.email.is_empty() { "Add email" } else { "Change email" }))).on_disabled_hover_text(tr("Add a password first")).clicked() {
                     let mut d = AccountDialog::new(AccountMode::Email);
                     d.email = s.email.clone();
                     d.required = false;
                     app.account_dialog = Some(d);
                 }
             });
-            row(ui, tr("Password"), tr("Change the password you sign in with."), &mut |ui| {
-                if ui.button(tr("Change password")).clicked() {
+            let (pw_body, pw_button) = if s.has_password {
+                ("Change the password you sign in with.", "Change password")
+            } else {
+                ("You sign in with Discord. Add a password to also sign in with your username or email.", "Add password")
+            };
+            row(ui, tr("Password"), tr(pw_body), &mut |ui| {
+                if ui.button(tr(pw_button)).clicked() {
                     app.account_dialog = Some(AccountDialog::new(AccountMode::Password));
+                }
+            });
+            let discord = s.discord.as_deref().map_or_else(|| tr("Sign in to Pulse with your Discord account.").to_string(), |n| format!("{} {n}", tr("Connected as")));
+            row(ui, tr("Discord"), &discord, &mut |ui| {
+                if s.discord.is_none() {
+                    if ui.add_enabled(app.account_busy == 0, egui::Button::new(tr("Connect Discord"))).clicked() {
+                        app.discord_job(&ctx, true);
+                    }
+                } else if ui.add_enabled(s.has_password, egui::Button::new(tr("Disconnect"))).on_disabled_hover_text(tr("Add a password first")).clicked() {
+                    app.account_dialog = Some(AccountDialog::new(AccountMode::DiscordOff));
                 }
             });
             row(ui, tr("Delete account"), tr("Deletes your account and everything you made public. Your library on this computer stays."), &mut |ui| {

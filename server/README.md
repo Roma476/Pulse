@@ -15,6 +15,20 @@ database, on Cloudflare's free plan. Password-reset codes are emailed from your 
 
 Existing accounts keep working. Pulse asks each one to add an email the next time it opens.
 
+## Sign in with Discord (added 28 Nov 2026)
+
+1. **Database.** In D1 → pulse-accounts → **Console**, run [`add-discord.sql`](add-discord.sql) once (it adds
+   two columns to `users` and a table `oauth`; a second run says the column exists, which is harmless).
+2. **Discord.** At <https://discord.com/developers/applications> make an application named Pulse. Under
+   **OAuth2**, add the redirect `https://pulse-accounts.y0hyotuube.workers.dev/auth/discord/callback`
+   (exactly, no trailing slash) and copy the **Client ID** and **Client Secret**.
+3. **Worker.** Settings → Variables and Secrets: text `DISCORD_CLIENT_ID`, secret `DISCORD_CLIENT_SECRET`.
+   Check `ALLOWED_ORIGINS` in the deployed code lists every address of the website, then **Deploy** the new
+   [`worker.js`](worker.js).
+4. Signing up with Discord asks for a username, birthday and password, so the account works with Discord or with
+   username/email + password. (A passwordless account is still handled: Account → Add a password. Discord can only
+   be disconnected once there is a password.)
+
 ## Set it up (about 10 minutes)
 
 1. **Make the database.** In the Cloudflare dashboard, go to **Storage & databases → D1 SQL

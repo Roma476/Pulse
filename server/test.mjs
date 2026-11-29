@@ -250,6 +250,133 @@ r = await call("GET", "/fixes"); ok(r.status === 200 && Object.keys(r.data.fixes
   globalThis.fetch = realFetch;
   delete env.TIDAL_CLIENT_ID; delete env.TIDAL_CLIENT_SECRET;
 }
+// Sign in with Discord
+{
+  const realFetch = globalThis.fetch;
+  const people = {
+    c1: { id: "1001000000000000", username: "cooldude", global_name: "Cool Dude", email: "cool@example.com", verified: true },
+    c2: { id: "1002000000000000", username: "noverify", global_name: null, email: "nv@example.com", verified: false },
+    c3: { id: "1003000000000000", username: "clash", global_name: "Clash", email: "pw@example.com", verified: true },
+    c4: { id: "1004000000000000", username: "admin", global_name: "Admin", email: "a4@example.com", verified: true },
+    c5: { id: "1005000000000000", username: "linker", global_name: "Linker", email: "l5@example.com", verified: true },
+    c6: { id: "1006000000000000", username: "plain", global_name: "Plain", email: "p6@example.com", verified: true },
+  };
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.endsWith("/oauth2/token")) { const code = new URLSearchParams(init.body).get("code"); return people[code] ? new Response(JSON.stringify({ access_token: code })) : new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }); }
+    if (u.endsWith("/users/@me")) return new Response(JSON.stringify(people[init.headers.Authorization.slice(7)]));
+    return new Response("{}", { status: 404 });
+  };
+  ip = "9.9.9.6";
+  r = await call("POST", "/signup", { username: "pwuser", password: "correct horse", email: "pw@example.com" }); ok(r.status === 201, "an ordinary account for the link tests");
+  const tok = r.data.token;
+  ip = "9.9.9.9";
+  r = await call("POST", "/auth/start", { provider: "discord" }); ok(r.status === 503, "no Discord keys: not set up");
+  env.DISCORD_CLIENT_ID = "123"; env.DISCORD_CLIENT_SECRET = "shh";
+  const sha = async (x) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x)))].map((v) => v.toString(16).padStart(2, "0")).join("");
+  const start = async (extra = {}, opts) => {
+    const verifier = [...crypto.getRandomValues(new Uint8Array(32))].map((v) => v.toString(16).padStart(2, "0")).join("");
+    const x = await call("POST", "/auth/start", { provider: "discord", challenge: await sha(verifier), ...(opts?.origin ? {} : { port: 41234 }), ...extra }, opts);
+    ok(x.status === 200, "start " + JSON.stringify(x.data));
+    return { verifier, url: new URL(x.data.url), ticket: "" };
+  };
+  // Discord sending the browser back; the server sends it on with a ticket.
+  const callback = async (s, code) => {
+    const r = await worker.fetch(new Request(`https://acc.example/auth/discord/callback?state=${s.url.searchParams.get("state")}${code ? "&code=" + code : "&error=access_denied"}`, { headers: { "CF-Connecting-IP": ip } }), env);
+    const t = (r.headers.get("Location") || "").split(/ticket=|#discord=/)[1]; if (t) s.ticket = t;
+    return r;
+  };
+  const poll = (s) => call("POST", "/auth/claim", { ticket: s.ticket, verifier: s.verifier });
+  r = await call("POST", "/auth/start", { provider: "github" }); ok(r.status === 400, "only Discord");
+  let s = await start();
+  ok(s.url.host === "discord.com" && s.url.searchParams.get("redirect_uri") === "https://acc.example/auth/discord/callback" && s.url.searchParams.get("scope") === "identify email" && s.url.searchParams.get("client_id") === "123", "Discord address is right");
+  ok((await poll(s)).data.status === "expired", "nothing to claim before Discord answers");
+  r = await call("POST", "/auth/start", { provider: "discord", challenge: await sha("x") }); ok(r.status === 400, "the app has to say which port");
+  r = await call("POST", "/auth/start", { provider: "discord", challenge: await sha("x"), port: 80 }); ok(r.status === 400, "and not a low one");
+  r = await call("POST", "/auth/start", { provider: "discord", port: 41234 }); ok(r.status === 400, "and send its verifier");
+  r = await call("POST", "/auth/claim", { ticket: "0".repeat(48), verifier: "0".repeat(64) }); ok(r.data.status === "expired", "unknown ticket");
+  r = await callback({ url: new URL("https://x/?state=nope") }, "c1"); ok(r.status === 200 && /expired/.test(await r.text()), "unknown state");
+  r = await callback({ url: new URL("https://x/?state=nope") }, "c1"); ok(r.status === 200 && /expired/.test(await r.text()), "unknown state");
+  r = await callback(s, "c1"); ok(r.status === 302 && r.headers.get("Location").startsWith("http://127.0.0.1:41234/pulse-auth?ticket=") && s.ticket.length === 48, "the app's browser is sent to its own port with a ticket");
+  { const other = await start(); const t = s.ticket; r = await call("POST", "/auth/claim", { ticket: t, verifier: other.verifier }); ok(r.data.status === "expired", "the ticket is no good without the starter's verifier (a link handed to somebody else)"); }
+  r = await callback(s, "c1"); ok(/expired/.test(await r.text()), "a state works once");
+  r = await poll(s); ok(r.data.status === "new" && r.data.suggested === "cooldude" && r.data.discord_name === "Cool Dude" && r.data.needs_email === false, "new person: suggested username, verified email is enough");
+  // finishing
+  const fin = (extra) => call("POST", "/auth/finish", { ticket: s.ticket, verifier: s.verifier, password: "a long password", ...extra });
+  const bd = new Date(); const ymd = (y) => `${bd.getUTCFullYear() - y}-${String(bd.getUTCMonth() + 1).padStart(2, "0")}-${String(bd.getUTCDate()).padStart(2, "0")}`;
+  r = await fin({ username: "cooldude" }); ok(r.status === 400 && /birthday/.test(r.data.error), "birthday needed");
+  r = await fin({ username: "cooldude", birthdate: ymd(12) }); ok(r.status === 403, "under 13 refused");
+  r = await fin({ username: "admin", birthdate: ymd(20) }); ok(r.status === 400, "username rules apply");
+  r = await fin({ username: "pwuser", birthdate: ymd(20) }); ok(r.status === 409, "taken username");
+  r = await fin({ username: "cooldude", birthdate: ymd(20), password: "" }); ok(r.status === 400 && /password/i.test(r.data.error), "a password is needed");
+  r = await fin({ username: "cooldude", birthdate: ymd(20), password: "cooldude99" }); ok(r.status === 400 && /username/.test(r.data.error), "password rules apply");
+  r = await fin({ username: "cooldude", birthdate: ymd(20) }); ok(r.status === 201 && r.data.user.has_password === true && r.data.user.discord === "Cool Dude" && r.data.user.email === "cool@example.com", "account made with a password");
+  const cool = r.data.token;
+  r = await fin({ username: "cooldude2", birthdate: ymd(20) }); ok(r.status === 400, "the sign-in is used up");
+  const row = env.DB.raw.prepare("SELECT * FROM users WHERE username = 'cooldude'").get();
+  ok(row.pass_hash.length === 64 && row.discord_id === "1001000000000000" && !JSON.stringify(row).includes("shh") && !JSON.stringify(row).includes("a long password"), "password hashed, Discord id kept");
+  r = await call("POST", "/login", { username: "cooldude", password: "a long password" }); ok(r.status === 200, "the password works right away");
+  // From here the account is made passwordless by hand: the server still copes with one (no old password needed, delete by username).
+  env.DB.raw.exec("UPDATE users SET pass_hash = '' WHERE username = 'cooldude'");
+  r = await call("GET", "/me", undefined, { token: cool }); ok(r.data.user.has_password === false && r.data.user.discord === "Cool Dude", "me says no password");
+  r = await call("POST", "/login", { username: "cooldude", password: "anything long" }); ok(r.status === 401, "no password sign-in yet");
+  r = await call("POST", "/login", { username: "cooldude", password: "" }); ok(r.status === 401, "empty password never works");
+  r = await call("PUT", "/me/email", { email: "new@example.com", password: "" }, { token: cool }); ok(r.status === 400 && /password first/.test(r.data.error), "email change needs a password first");
+  r = await call("DELETE", "/me/discord", { password: "x" }, { token: cool }); ok(r.status === 400 && /password first/.test(r.data.error), "can't remove Discord without a password");
+  // adding a password
+  r = await call("POST", "/me/password", { new: "cooldude99" }, { token: cool }); ok(r.status === 400 && /username/.test(r.data.error), "password rules apply");
+  r = await call("POST", "/me/password", { new: "short" }, { token: cool }); ok(r.status === 400, "too short");
+  r = await call("POST", "/me/password", { new: "a long password" }, { token: cool }); ok(r.status === 200 && r.data.user.has_password === true, "password added with no old one");
+  r = await call("POST", "/login", { username: "cooldude", password: "a long password" }); ok(r.status === 200 && r.data.user.has_password === true, "now password sign-in works too");
+  r = await call("POST", "/me/password", { new: "another long one" }, { token: cool }); ok(r.status === 401, "once it has a password, the old one is needed");
+  r = await call("POST", "/me/password", { old: "a long password", new: "another long one" }, { token: cool }); ok(r.status === 200, "and then it changes as before");
+  // signing in again with Discord
+  s = await start(); await callback(s, "c1"); r = await poll(s);
+  ok(r.data.status === "signed_in" && /^[0-9a-f]{64}$/.test(r.data.token) && r.data.user.username === "cooldude", "Discord sign-in for the same person");
+  r = await poll(s); ok(r.data.status === "expired", "the sign-in key is handed out once");
+  // cancelled, and a Discord that doesn't answer
+  s = await start(); r = await callback(s, null); ok(r.status === 302 && s.ticket, "cancelling still sends the browser back");
+  r = await poll(s); ok(r.data.status === "error" && /cancelled/.test(r.data.message), "app is told"); 
+  s = await start(); await callback(s, "bad"); r = await poll(s); ok(r.data.status === "error" && /Discord/.test(r.data.message), "Discord refusing the code");
+  // no verified email: asks for one. An address that's taken is never matched to its owner.
+  ip = "9.9.9.8";
+  s = await start(); await callback(s, "c2"); r = await poll(s); ok(r.data.status === "new" && r.data.suggested === "noverify" && r.data.needs_email === true, "unverified Discord email isn't used");
+  r = await fin({ username: "noverify", birthdate: ymd(20) }); ok(r.status === 400 && /email/.test(r.data.error), "asks for an email");
+  r = await fin({ username: "noverify", birthdate: ymd(20), email: "pw@example.com" }); ok(r.status === 409 && /email/.test(r.data.error), "an email in use is refused");
+  r = await fin({ username: "noverify", birthdate: ymd(20), email: "typed@example.com" }); ok(r.status === 201 && r.data.user.email === "typed@example.com", "typed email works");
+  s = await start(); await callback(s, "c3"); r = await poll(s);
+  ok(r.data.status === "new" && r.data.needs_email === true, "Discord email that matches another account is not used, and the account is not joined");
+  r = await fin({ username: "clash", birthdate: ymd(20), email: "clash@example.com" }); ok(r.status === 201 && r.data.user.username === "clash", "gets its own account");
+  s = await start(); await callback(s, "c4"); r = await poll(s); ok(r.data.suggested === "", "a Discord name that isn't allowed isn't suggested");
+  // joining Discord to an account you're signed in to
+  ip = "9.9.9.7";
+  r = await call("POST", "/auth/start", { provider: "discord", mode: "link", challenge: await sha("x"), port: 41234 }); ok(r.status === 401, "link needs you signed in");
+  s = await start({ mode: "link" }, { token: tok }); await callback(s, "c1"); r = await poll(s);
+  ok(r.data.status === "error" && /already joined/.test(r.data.message), "a Discord account can't be on two Pulse accounts");
+  s = await start({ mode: "link" }, { token: tok }); await callback(s, "c5"); r = await poll(s);
+  ok(r.data.status === "linked" && r.data.user.username === "pwuser" && r.data.user.discord === "Linker", "linked");
+  r = await call("GET", "/me", undefined, { token: tok }); ok(r.data.user.discord === "Linker" && r.data.user.has_password === true, "me shows it");
+  r = await call("GET", "/users/pwuser"); ok(!JSON.stringify(r.data).includes("Linker") && !JSON.stringify(r.data).includes("1005000000000000"), "Discord is never public");
+  s = await start(); await callback(s, "c5"); r = await poll(s); ok(r.data.status === "signed_in" && r.data.user.username === "pwuser", "and now signs in to that account");
+  r = await call("DELETE", "/me/discord", { password: "wrong one" }, { token: tok }); ok(r.status === 401, "removing Discord needs the password");
+  r = await call("DELETE", "/me/discord", { password: "correct horse" }, { token: tok }); ok(r.status === 200 && r.data.user.discord === null, "removed");
+  s = await start(); await callback(s, "c5"); r = await poll(s); ok(r.data.status === "new", "after removing, that Discord is a new person again");
+  // the website: sent back to itself, only from Pulse's own pages
+  s = await start({}, { origin: "https://listen2pulse.pages.dev" });
+  r = await callback(s, "c6"); ok(r.status === 302 && r.headers.get("Location") === "https://listen2pulse.pages.dev/account/#discord=" + s.ticket, "website goes back to its account page");
+  r = await call("POST", "/auth/start", { provider: "discord" }, { origin: "https://evil.example" }); ok(r.status === 403, "other websites can't start one");
+  r = await call("POST", "/auth/finish", { ticket: s.ticket, verifier: s.verifier, username: "plain", birthdate: ymd(20) }); ok(r.status === 400 && /agree/.test(r.data.error), "website needs the Terms ticked");
+  r = await call("POST", "/auth/finish", { ticket: s.ticket, verifier: s.verifier, username: "plain", password: "a long password", birthdate: ymd(20), agree: true }, { origin: "https://listen2pulse.pages.dev" }); ok(r.status === 201, "website account made");
+  const plain = r.data.token;
+  // deleting an account that has no password
+  env.DB.raw.exec("UPDATE users SET pass_hash = '' WHERE username = 'plain'");
+  r = await call("DELETE", "/me", { password: "x" }, { token: plain }); ok(r.status === 401 && /username/.test(r.data.error), "needs the username typed");
+  r = await call("DELETE", "/me", { confirm: "PLAIN" }, { token: plain }); ok(r.status === 200, "deleted");
+  ok(!env.DB.raw.prepare("SELECT 1 FROM users WHERE username = 'plain'").get(), "gone");
+  // old rows are cleared, and a stale one stops working
+  s = await start(); env.DB.raw.prepare("UPDATE oauth SET created = created - 700").run(); r = await poll(s); ok(r.data.status === "expired", "10 minutes and it's over");
+  globalThis.fetch = realFetch; delete env.DISCORD_CLIENT_ID; delete env.DISCORD_CLIENT_SECRET;
+}
 // junk
 r = await worker.fetch(new Request("https://acc.example/signup", { method: "POST", body: "{nope" }), env); ok(r.status === 400, "bad json");
 r = await call("GET", "/nothing"); ok(r.status === 404, "404");

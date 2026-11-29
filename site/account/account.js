@@ -86,6 +86,93 @@
   var v = function (f, id) { return f.querySelector("#" + id).value; };
   function need(cond, text) { if (!cond) throw new Error(text); }
 
+  // ------------------------------------------------------------------ Discord
+  // Same idea as the app: a secret that stays in this browser (the verifier), its hash sent to
+  // the server, Discord, and back here with a one-time ticket in the address (#discord=...).
+  // The ticket is only good together with the verifier, so a link someone else started can't
+  // sign you in to their account, or them in to yours.
+  var VERIFIER = "pulse-discord-verifier";
+  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); }
+  function discordStart(mode) {
+    var verifier = hex(crypto.getRandomValues(new Uint8Array(32)));
+    try { sessionStorage.setItem(VERIFIER, verifier); } catch (e) { return Promise.reject(new Error("This browser won't let Pulse remember the sign-in. Turn off private mode and try again.")); }
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)).then(function (h) {
+      return api("POST", "/auth/start", { provider: "discord", mode: mode, challenge: hex(h) });
+    }).then(function (j) { location.href = j.url; return new Promise(function () {}); });
+  }
+  function discordButton(text, mode) {
+    var out = el("div");
+    var b = el("button", { class: "discord", type: "button" });
+    // A fixed icon, written once here (never built from anything typed or received).
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>';
+    b.appendChild(document.createTextNode(text));
+    b.addEventListener("click", function () {
+      out.textContent = "";
+      b.disabled = true;
+      discordStart(mode).catch(function (err) { out.appendChild(msg("bad", err.message)); b.disabled = false; });
+    });
+    return el("div", null, [b, out]);
+  }
+  var orLine = function () { return el("div", { class: "or", text: "or" }); };
+
+  // Back from Discord: swap the ticket for the answer.
+  function discordBack(ticket) {
+    var verifier = null;
+    try { verifier = sessionStorage.getItem(VERIFIER); } catch (e) {}
+    history.replaceState(null, "", location.pathname + location.search);
+    var retryNote = "That sign-in didn't finish. Please try again.";
+    if (!verifier) { if (session()) home(retryNote); else signIn(retryNote); return; }
+    show([el("p", { style: "margin-top:2rem", text: "Signing you in…" })]);
+    api("POST", "/auth/claim", { ticket: ticket, verifier: verifier }).then(function (j) {
+      if (j.status !== "new") { try { sessionStorage.removeItem(VERIFIER); } catch (e) {} }
+      if (j.status === "signed_in") return signedIn(j);
+      if (j.status === "linked") return home("Discord is connected.");
+      if (j.status === "new") return discordNew(ticket, verifier, j);
+      var why = j.status === "error" ? j.message : "That sign-in expired. Please try again.";
+      if (session()) home(why); else signIn(why);
+    }, function (err) { if (session()) home(err.message); else signIn(err.message); });
+  }
+
+  // A Discord account with no Pulse account yet: a username, a birthday and the Terms.
+  function discordNew(ticket, verifier, j) {
+    document.title = "One more step · Pulse";
+    var max = new Date().toISOString().slice(0, 10);
+    var agree = el("input", { id: "agree", type: "checkbox" });
+    if (blocked()) { signUp(); return; }
+    show([
+      el("h1", { text: "Almost there" }),
+      el("p", { text: "You're signed in to Discord as " + j.discord_name + ". Pick a username and a password to finish, so you can sign in with Discord or with your password. Pulse accounts are for people 13 and older; we only use your birthday to check that and don't save it." }),
+      el("div", { class: "card" }, [
+        form(field("Username", "user", "text", { autocomplete: "username", value: j.suggested || "", maxlength: "20" })
+          .concat([el("p", { class: "hint", text: "3–20 letters, numbers, _ or . Anyone can see it." })])
+          .concat(j.needs_email ? field("Email", "mail", "email", { autocomplete: "email" }).concat([el("p", { class: "hint", text: "Only for resetting your password. Never shown." })]) : [])
+          .concat(field("Birthday", "birth", "date", { autocomplete: "bday", max: max, min: "1900-01-01" }))
+          .concat(field("Password", "p1", "password", { autocomplete: "new-password" }))
+          .concat(field("Password again", "p2", "password", { autocomplete: "new-password" }))
+          .concat([el("label", { class: "check", for: "agree" }, [agree, el("span", {}, ["I agree to the ", el("a", { href: "../terms/", target: "_blank", text: "Terms of Service" }), " and the ", el("a", { href: "../privacy/", target: "_blank", text: "Privacy Policy" }), "."])])]), "Create account", function (f) {
+          var user = v(f, "user").trim().toLowerCase(), birth = v(f, "birth");
+          need(/^[a-z0-9_.]{3,20}$/.test(user), "Usernames are 3 to 20 letters, numbers, _ or .");
+          var mail = j.needs_email ? v(f, "mail").trim().toLowerCase() : "";
+          if (j.needs_email) need(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail), "That email address doesn't look right.");
+          need(/^\d{4}-\d{2}-\d{2}$/.test(birth), "Enter your birthday.");
+          var age = ageOn(birth);
+          need(age !== null, "Enter your birthday.");
+          if (age < 13) { try { localStorage.setItem(NO_SIGNUP, "1"); } catch (e) {} signUp(); return; }
+          var p1 = v(f, "p1");
+          need(p1.length >= 8, "Passwords need at least 8 characters.");
+          need(p1 === v(f, "p2"), "The two passwords don't match.");
+          need(agree.checked, "Please agree to the Terms of Service and Privacy Policy.");
+          var body = { ticket: ticket, verifier: verifier, username: user, birthdate: birth, password: p1, agree: true };
+          if (j.needs_email) body.email = mail;
+          return api("POST", "/auth/finish", body).then(function (r) { try { sessionStorage.removeItem(VERIFIER); } catch (e) {} signedIn(r); }, function (err) {
+            if (/13/.test(err.message)) { try { localStorage.setItem(NO_SIGNUP, "1"); } catch (e) {} signUp(); return; }
+            throw err;
+          });
+        }),
+      ]),
+    ], "#user");
+  }
+
   // ------------------------------------------------------------------ signed out
   function signIn(note) {
     document.title = "Sign in · Pulse";
@@ -94,6 +181,8 @@
       el("p", { text: "Manage your profile, email, password and public playlists." }),
       note ? msg("info", note) : null,
       el("div", { class: "card" }, [
+        discordButton("Continue with Discord", "login"),
+        orLine(),
         form(field("Username or email", "who", "text", { autocomplete: "username" })
           .concat(field("Password", "pass", "password", { autocomplete: "current-password" })), "Sign in", function (f) {
           var who = v(f, "who").trim(), pass = v(f, "pass");
@@ -147,6 +236,8 @@
       el("p", { text: "The same account works in the Pulse app. You need one only to share playlists and have a profile." }),
       note ? msg("bad", note) : null,
       el("div", { class: "card" }, [
+        discordButton("Sign up with Discord", "login"),
+        orLine(),
         form(field("Username", "user", "text", { autocomplete: "username", value: s.username || "", maxlength: "20" })
           .concat([el("p", { class: "hint", text: "3–20 letters, numbers, _ or . Anyone can see it." })])
           .concat(field("Email", "mail", "email", { autocomplete: "email", value: s.email || "" }))
@@ -296,25 +387,44 @@
       el("div", { class: "card" }, [
         el("h2", { text: "Email" }),
         u.email ? el("p", null, ["Reset codes go to ", el("b", { text: u.email }), ". It's never shown to anyone."]) : msg("info", "Your account has no email yet. Add one so you can reset your password."),
-        el("details", null, [el("summary", { text: u.email ? "Change email" : "Add email" }),
+        u.has_password ? el("details", null, [el("summary", { text: u.email ? "Change email" : "Add email" }),
           form(field("New email", "email", "email", { autocomplete: "email" }).concat(field("Your password", "epass", "password", { autocomplete: "current-password" })), "Save email", function (f) {
             var e = v(f, "email").trim();
             need(/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(e), "That email address doesn't look right.");
             need(v(f, "epass"), "Enter your password.");
             return api("PUT", "/me/email", { email: e, password: v(f, "epass") }).then(function () { home("Email saved."); });
+          })]) : el("p", { class: "hint", text: "To change it, add a password first (below)." }),
+      ]),
+
+      el("div", { class: "card" }, [
+        el("h2", { text: u.has_password ? "Password" : "Add a password" }),
+        u.has_password ? null : el("p", { text: "You sign in with Discord. A password lets you also sign in with your username or email, here and in the Pulse app." }),
+        el("details", u.has_password ? null : { open: "" }, [el("summary", { text: u.has_password ? "Change password" : "Choose a password" }),
+          form((u.has_password ? field("Current password", "old", "password", { autocomplete: "current-password" }) : [])
+            .concat(field(u.has_password ? "New password" : "Password", "new1", "password", { autocomplete: "new-password" }))
+            .concat(field(u.has_password ? "New password again" : "Password again", "new2", "password", { autocomplete: "new-password" })), u.has_password ? "Change password" : "Add password", function (f) {
+            need(v(f, "new1").length >= 8, "Passwords need at least 8 characters.");
+            need(v(f, "new1") === v(f, "new2"), "The two passwords don't match.");
+            var body = { new: v(f, "new1") };
+            if (u.has_password) body.old = v(f, "old");
+            return api("POST", "/me/password", body).then(function () { if (u.has_password) return "Password changed. You're signed out everywhere else."; home("Password added. You can now sign in with it too."); });
           })]),
       ]),
 
       el("div", { class: "card" }, [
-        el("h2", { text: "Password" }),
-        el("details", null, [el("summary", { text: "Change password" }),
-          form(field("Current password", "old", "password", { autocomplete: "current-password" })
-            .concat(field("New password", "new1", "password", { autocomplete: "new-password" }))
-            .concat(field("New password again", "new2", "password", { autocomplete: "new-password" })), "Change password", function (f) {
-            need(v(f, "new1").length >= 8, "Passwords need at least 8 characters.");
-            need(v(f, "new1") === v(f, "new2"), "The two passwords don't match.");
-            return api("POST", "/me/password", { old: v(f, "old"), new: v(f, "new1") }).then(function () { return "Password changed. You're signed out everywhere else."; });
-          })]),
+        el("h2", { text: "Discord" }),
+        u.discord
+          ? el("p", null, ["Connected as ", el("b", { text: u.discord }), ". You can use it to sign in."])
+          : el("p", { text: "Connect Discord to sign in with it. Nothing is posted to Discord, and your Discord name is never shown on Pulse." }),
+        u.discord
+          ? (u.has_password
+              ? el("details", null, [el("summary", { text: "Disconnect Discord" }),
+                  form(field("Your password", "dcpass", "password", { autocomplete: "current-password" }), "Disconnect", function (f) {
+                    need(v(f, "dcpass"), "Enter your password.");
+                    return api("DELETE", "/me/discord", { password: v(f, "dcpass") }).then(function () { home("Discord is disconnected."); });
+                  })])
+              : el("p", { class: "hint", text: "To disconnect it, add a password first so you can still sign in." }))
+          : discordButton("Connect Discord", "link"),
       ]),
 
       listCard,
@@ -323,10 +433,10 @@
         el("h2", { text: "Delete your account" }),
         el("p", { text: "Deletes your account, your public profile and every playlist you made public, right away. Your library in the Pulse app stays. This can't be undone." }),
         el("details", null, [el("summary", { text: "Delete account" }),
-          form(field("Your password", "dpass", "password", { autocomplete: "current-password" }), "Delete my account", function (f) {
-            need(v(f, "dpass"), "Enter your password.");
+          form(u.has_password ? field("Your password", "dpass", "password", { autocomplete: "current-password" }) : field("Type your username to confirm", "dpass", "text", { autocomplete: "off" }), "Delete my account", function (f) {
+            need(v(f, "dpass"), u.has_password ? "Enter your password." : "Type your username.");
             if (!confirm("Delete @" + u.username + " for good?")) return;
-            return api("DELETE", "/me", { password: v(f, "dpass") }).then(function () {
+            return api("DELETE", "/me", u.has_password ? { password: v(f, "dpass") } : { confirm: v(f, "dpass") }).then(function () {
               setSession(null);
               try { localStorage.removeItem("pulse-user"); } catch (e) {}
               signIn("Your account was deleted.");
@@ -351,5 +461,8 @@
     } catch (e) { return false; }
   }
 
-  if (session()) home(); else if (location.hash === "#signup") signUp(); else signIn();
+  if (/^#discord=[0-9a-f]{48}$/.test(location.hash)) discordBack(location.hash.slice(9));
+  else if (session()) home();
+  else if (location.hash === "#signup") signUp();
+  else signIn();
 })();

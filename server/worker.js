@@ -12,7 +12,7 @@
 // EMAILJS_PRIVATE_KEY. Brevo (BREVO_API_KEY + MAIL_FROM) or Resend (RESEND_API_KEY +
 // MAIL_FROM) work too. See server/README.md.
 
-const ALLOWED_ORIGINS = ["https://listen2pulse.github.io", "https://mercy123xz.github.io", "https://pulse.is-a.software"];
+const ALLOWED_ORIGINS = ["https://listen2pulse.github.io", "https://mercy123xz.github.io", "https://pulse.is-a.software", "https://pulse-player-a4c.pages.dev", "https://www.listen2pulse.run.place", "https://listen2pulse.pages.dev"];
 
 // Limits
 const MAX_BODY = 1_500_000; // bytes
@@ -101,6 +101,11 @@ async function route(c, method, path) {
   if (method === "DELETE" && path === "/me/avatar") return removeAvatar(c);
   if (method === "GET" && (p = m(/^\/avatars\/([A-Za-z0-9_.]{1,20})$/))) return getAvatar(c, p[1]);
   if (method === "PUT" && path === "/me/email") return changeEmail(c);
+  if (method === "DELETE" && path === "/me/discord") return discordDisconnect(c);
+  if (method === "POST" && path === "/auth/start") return authStart(c);
+  if (method === "GET" && path === "/auth/discord/callback") return discordCallback(c);
+  if (method === "POST" && path === "/auth/claim") return authClaim(c);
+  if (method === "POST" && path === "/auth/finish") return authFinish(c);
   if (method === "POST" && path === "/reset/start") return resetStart(c);
   if (method === "POST" && path === "/reset/finish") return resetFinish(c);
   if (method === "POST" && path === "/playlists") return publish(c);
@@ -183,7 +188,7 @@ async function emailFree(c, email, exceptId = 0) {
 
 // A user by username, or by email if it has an @ in it.
 const findUser = (c, who) =>
-  c.env.DB.prepare(`SELECT id, username, email, pass_hash, pass_salt, bio, created, supporter, avatar_v FROM users WHERE ${who.includes("@") ? "email" : "username"} = ?`).bind(who).first();
+  c.env.DB.prepare(`SELECT id, username, email, pass_hash, pass_salt, bio, created, supporter, avatar_v, discord_name FROM users WHERE ${who.includes("@") ? "email" : "username"} = ?`).bind(who).first();
 
 const emailjsReady = (env) => !!(env.EMAILJS_SERVICE_ID && env.EMAILJS_TEMPLATE_ID && env.EMAILJS_PUBLIC_KEY && env.EMAILJS_PRIVATE_KEY);
 const mailReady = (env) => typeof env.MAIL_HOOK === "function" || emailjsReady(env) || !!(env.MAIL_FROM && (env.BREVO_API_KEY || env.RESEND_API_KEY));
@@ -255,7 +260,7 @@ async function auth(c) {
   const token = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!/^[0-9a-f]{64}$/.test(token)) fail(401, "Please sign in again.");
   const row = await c.env.DB.prepare(
-    "SELECT u.id, u.username, u.email, u.bio, u.created, u.supporter, u.avatar_v, s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?",
+    "SELECT u.id, u.username, u.email, u.bio, u.created, u.supporter, u.avatar_v, u.discord_name, u.pass_hash != '' AS has_password, s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?",
   )
     .bind(await sha256(token), c.now)
     .first();
@@ -305,7 +310,9 @@ function cleanTracks(list) {
 const avatarUrl = (c, u) => (u.avatar_v ? `${new URL(c.request.url).origin}/avatars/${u.username}?v=${u.avatar_v}` : null);
 const publicUser = (u, c) => ({ username: u.username, bio: u.bio || "", created: u.created, supporter: !!u.supporter, avatar: c ? avatarUrl(c, u) : null });
 // Only ever sent to the account's owner.
-const ownUser = (u, c) => ({ ...publicUser(u, c), email: u.email || "" });
+// `has_password` is false for accounts made with Discord that haven't added one yet.
+const hasPassword = (u) => (u.has_password !== undefined ? !!u.has_password : !!u.pass_hash);
+const ownUser = (u, c) => ({ ...publicUser(u, c), email: u.email || "", has_password: hasPassword(u), discord: u.discord_name || null });
 
 // ---------------------------------------------------------------- accounts
 
@@ -378,14 +385,16 @@ async function signup(c) {
     .run();
   await note(c, "signup", c.ip);
   const id = res.meta?.last_row_id;
-  // The first EARLY_SUPPORTERS accounts are Pulse's early supporters (badge, Founders theme,
-  // name in the app). More can be added by hand later (see README).
-  const early = await c.env.DB.prepare("UPDATE users SET supporter = 1 WHERE id = ? AND (SELECT COUNT(*) FROM users) <= ?")
-    .bind(id, EARLY_SUPPORTERS)
-    .run();
-  const supporter = (early.meta?.changes || 0) > 0;
+  const supporter = await earlySupporter(c, id);
   const token = await newSession(c, id);
-  return c.reply(201, { token, user: { username, bio: "", created: c.now, email: email || "", supporter, avatar: null } });
+  return c.reply(201, { token, user: { username, bio: "", created: c.now, email: email || "", supporter, avatar: null, has_password: true, discord: null } });
+}
+
+// The first EARLY_SUPPORTERS accounts are Pulse's early supporters (badge, Founders theme,
+// name in the app). More can be added by hand later (see README).
+async function earlySupporter(c, id) {
+  const early = await c.env.DB.prepare("UPDATE users SET supporter = 1 WHERE id = ? AND (SELECT COUNT(*) FROM users) <= ?").bind(id, EARLY_SUPPORTERS).run();
+  return (early.meta?.changes || 0) > 0;
 }
 
 async function login(c) {
@@ -429,13 +438,14 @@ async function changePassword(c) {
   const u = await auth(c);
   const b = await body(c);
   const row = await c.env.DB.prepare("SELECT pass_hash, pass_salt FROM users WHERE id = ?").bind(u.id).first();
-  if (!sameText(await hashPassword(String(b.old || "").slice(0, 200), row.pass_salt), row.pass_hash)) fail(401, "Your current password is wrong.");
+  // An account made with Discord has no password yet: it can add one without an old one.
+  if (row.pass_hash && !sameText(await hashPassword(String(b.old || "").slice(0, 200), row.pass_salt), row.pass_hash)) fail(401, "Your current password is wrong.");
   checkPassword(b.new, u.username);
   const salt = randomHex(16);
   await c.env.DB.prepare("UPDATE users SET pass_hash = ?, pass_salt = ? WHERE id = ?").bind(await hashPassword(b.new, salt), salt, u.id).run();
   // Signed out everywhere else.
   await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(u.id, u.token_hash).run();
-  return c.reply(200, { ok: true });
+  return c.reply(200, { ok: true, user: { ...ownUser(u, c), has_password: true } });
 }
 
 async function changeEmail(c) {
@@ -443,6 +453,7 @@ async function changeEmail(c) {
   const b = await body(c);
   const row = await c.env.DB.prepare("SELECT pass_hash, pass_salt FROM users WHERE id = ?").bind(u.id).first();
   // A password too, so someone with only your session can't point resets at themselves.
+  if (!row.pass_hash) fail(400, "Add a password first. Then you can change your email.");
   if (!sameText(await hashPassword(String(b.password || "").slice(0, 200), row.pass_salt), row.pass_hash)) fail(401, "That password is wrong.");
   const email = str(b.email, 300).toLowerCase();
   checkEmail(email);
@@ -516,13 +527,209 @@ async function resetFinish(c) {
   return c.reply(200, { token, user: ownUser(u, c) });
 }
 
+// ---------------------------------------------------------------- Sign in with Discord
+//
+// The app and the website do the same thing: pick a secret (the "verifier") and send its
+// hash to /auth/start, open the Discord address that comes back, and wait. Discord sends
+// the person back to /auth/discord/callback, the only place that talks to Discord. That
+// sends the browser on to the app (a port on this computer) or the website with a one-time
+// ticket, and the app or website swaps ticket + verifier for the answer (/auth/claim). The
+// ticket only reaches the browser that finished the Discord sign-in, and the verifier only
+// the one that started it, so someone can't start a sign-in and hand the link to somebody
+// else to get into their account. Needs the Worker secrets DISCORD_CLIENT_ID and
+// DISCORD_CLIENT_SECRET. An account is never joined to a Discord account just because the
+// emails match: only when you're signed in and ask for it (mode "link").
+const OAUTH_MINUTES = 10;
+const DISCORD_STARTS_PER_IP_PER_HOUR = 30;
+
+const discordReady = (env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
+const discordRedirect = (c) => `${new URL(c.request.url).origin}/auth/discord/callback`;
+
+async function authStart(c) {
+  const b = await body(c);
+  if (b.provider !== "discord") fail(400, "That sign-in isn't available.");
+  if (!discordReady(c.env)) fail(503, "Sign in with Discord isn't set up yet.");
+  if (typeof b.challenge !== "string" || !/^[0-9a-f]{64}$/.test(b.challenge)) fail(400, "Couldn't start that. Please update Pulse.");
+  const link = b.mode === "link";
+  const u = link ? await auth(c) : null;
+  // Where the browser goes afterwards: the website that asked (only Pulse's own pages), or
+  // the app, listening on a port on this computer.
+  const origin = c.request.headers.get("Origin") || "";
+  const allowed = c.env.DEV_ORIGIN ? [...ALLOWED_ORIGINS, c.env.DEV_ORIGIN] : ALLOWED_ORIGINS;
+  let back;
+  if (origin) {
+    if (!allowed.includes(origin)) fail(403, "Not allowed from a website.");
+    back = `${origin}/account/#discord=`;
+  } else {
+    const port = b.port;
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) fail(400, "Couldn't start that. Please update Pulse.");
+    back = `http://127.0.0.1:${port}/pulse-auth?ticket=`;
+  }
+  if (await overLimit(c, "oauth", c.ip, DISCORD_STARTS_PER_IP_PER_HOUR, 3600)) fail(429, "Too many tries. Please try again later.");
+  await note(c, "oauth", c.ip);
+  await c.env.DB.prepare("DELETE FROM oauth WHERE created < ?").bind(c.now - 3600).run();
+  const state = randomHex(16);
+  await c.env.DB.prepare("INSERT INTO oauth (state, challenge, kind, user_id, back, created) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(state, b.challenge, link ? "link" : "login", u ? u.id : null, back, c.now)
+    .run();
+  const q = new URLSearchParams({ client_id: c.env.DISCORD_CLIENT_ID, response_type: "code", redirect_uri: discordRedirect(c), scope: "identify email", state, prompt: "none" });
+  return c.reply(200, { url: `https://discord.com/oauth2/authorize?${q}` });
+}
+
+// Where Discord sends the browser. Always ends by sending it on with a ticket, whatever happened.
+async function discordCallback(c) {
+  const url = new URL(c.request.url);
+  const state = str(url.searchParams.get("state"), 64);
+  const row = await c.env.DB.prepare("SELECT * FROM oauth WHERE state = ? AND status = 'waiting' AND created >= ?").bind(state, c.now - OAUTH_MINUTES * 60).first();
+  if (!row) {
+    return new Response(
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>That sign-in expired</title><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0d0d0f;color:#ededed;font:16px system-ui,sans-serif;text-align:center"><div><h1 style="font-size:22px;margin:0 0 8px">That sign-in expired</h1><p style="color:#9a9a9a;margin:0">Go back to Pulse and try again.</p></div>',
+      { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", "X-Frame-Options": "DENY" } },
+    );
+  }
+  const finish = async (status, extra = {}) => {
+    const f = { found_user: null, discord_id: null, discord_name: null, discord_email: null, message: null, ...extra };
+    const ticket = randomHex(24);
+    await c.env.DB.prepare("UPDATE oauth SET status = ?, ticket_hash = ?, found_user = ?, discord_id = ?, discord_name = ?, discord_email = ?, message = ? WHERE state = ?")
+      .bind(status, await sha256(ticket), f.found_user, f.discord_id, f.discord_name, f.discord_email, f.message, state)
+      .run();
+    return new Response(null, { status: 302, headers: { Location: row.back + ticket, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  };
+  const code = url.searchParams.get("code");
+  if (!code) return finish("error", { message: "You cancelled the sign in with Discord." });
+  let me;
+  try {
+    const t = await fetch("https://discord.com/api/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: c.env.DISCORD_CLIENT_ID, client_secret: c.env.DISCORD_CLIENT_SECRET, grant_type: "authorization_code", code, redirect_uri: discordRedirect(c) }),
+    }).then((r) => r.json());
+    if (!t.access_token) throw new Error("no token");
+    me = await fetch("https://discord.com/api/users/@me", { headers: { Authorization: `Bearer ${t.access_token}` } }).then((r) => r.json());
+    if (!me || !/^\d{5,25}$/.test(String(me.id))) throw new Error("no user");
+  } catch {
+    return finish("error", { message: "Discord didn't answer. Please try again." });
+  }
+  const id = String(me.id);
+  const name = str(me.global_name || me.username, 40) || "Discord user";
+  const owner = await c.env.DB.prepare("SELECT id FROM users WHERE discord_id = ?").bind(id).first();
+  if (row.kind === "link") {
+    if (owner && owner.id !== row.user_id) return finish("error", { message: "That Discord account is already joined to another Pulse account." });
+    await c.env.DB.prepare("UPDATE users SET discord_id = ?, discord_name = ? WHERE id = ?").bind(id, name, row.user_id).run();
+    return finish("linked");
+  }
+  if (owner) {
+    await c.env.DB.prepare("UPDATE users SET discord_name = ? WHERE id = ?").bind(name, owner.id).run();
+    return finish("signin", { found_user: owner.id });
+  }
+  // Only a verified address is kept, and only to send password-reset codes to.
+  const email = me.verified === true && typeof me.email === "string" ? me.email.trim().toLowerCase() : null;
+  return finish("new", { discord_id: id, discord_name: name, discord_email: email, message: str(me.username, 40).toLowerCase() });
+}
+
+// The row for a ticket and its verifier, or null if either is wrong or it's too old.
+async function oauthRow(c, b) {
+  const ok = typeof b.ticket === "string" && /^[0-9a-f]{48}$/.test(b.ticket) && typeof b.verifier === "string" && /^[0-9a-f]{32,128}$/.test(b.verifier);
+  const row = ok ? await c.env.DB.prepare("SELECT * FROM oauth WHERE ticket_hash = ?").bind(await sha256(b.ticket)).first() : null;
+  if (!row || row.created < c.now - OAUTH_MINUTES * 60) return null;
+  return sameText(await sha256(b.verifier), row.challenge) ? row : null;
+}
+const oauthDone = (c, row) => c.env.DB.prepare("DELETE FROM oauth WHERE state = ?").bind(row.state).run();
+
+// Is this address one a new Pulse account could use?
+async function usableEmail(c, email) {
+  if (!email) return false;
+  return !(await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first());
+}
+
+// How the Discord sign-in went: signed_in, linked, new (pick a username) or error.
+async function authClaim(c) {
+  const row = await oauthRow(c, await body(c));
+  if (!row) return c.reply(200, { status: "expired" });
+  if (row.status === "error") {
+    await oauthDone(c, row);
+    return c.reply(200, { status: "error", message: row.message });
+  }
+  if (row.status === "new") {
+    // A username to start from: their Discord name if it fits and is free.
+    let suggested = String(row.message || "").replace(/[^a-z0-9_.]/g, "").replace(/^[._]+|[._]+$/g, "").replace(/\.\.+/g, ".").slice(0, 20);
+    try {
+      checkUsername(suggested);
+      if (await c.env.DB.prepare("SELECT 1 FROM users WHERE username = ?").bind(suggested).first()) suggested = "";
+    } catch {
+      suggested = "";
+    }
+    return c.reply(200, { status: "new", discord_name: row.discord_name, suggested, needs_email: !(await usableEmail(c, row.discord_email)) });
+  }
+  const id = row.status === "linked" ? row.user_id : row.found_user;
+  const u = await c.env.DB.prepare("SELECT id, username, email, bio, created, supporter, avatar_v, discord_name, pass_hash != '' AS has_password FROM users WHERE id = ?").bind(id).first();
+  await oauthDone(c, row);
+  if (!u) return c.reply(200, { status: "expired" });
+  if (row.status === "linked") return c.reply(200, { status: "linked", user: ownUser(u, c) });
+  return c.reply(200, { status: "signed_in", token: await newSession(c, u.id), user: ownUser(u, c) });
+}
+
+// A new Discord person picks a username and gives a birthday. The account has no password;
+// they can add one later (POST /me/password).
+async function authFinish(c) {
+  const b = await body(c);
+  const row = await oauthRow(c, b);
+  if (!row || row.status !== "new") fail(400, "That sign-in expired. Please start again.");
+  if (row.back.startsWith("http") && !row.back.startsWith("http://127.0.0.1") && b.agree !== true) fail(400, "Please agree to the Terms of Service and Privacy Policy.");
+  const username = str(b.username, 40).toLowerCase();
+  checkUsername(username);
+  checkPassword(b.password, username);
+  if (!("birthdate" in b)) fail(400, "Enter your birthday.");
+  checkAge(c, b);
+  if (await overLimit(c, "signup", c.ip, SIGNUPS_PER_IP_PER_HOUR, 3600)) fail(429, "Too many new accounts from here. Please try again later.");
+  if (await c.env.DB.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first()) fail(409, "That username is taken.");
+  // Their Discord address if it's verified and free, otherwise one they type.
+  let email = (await usableEmail(c, row.discord_email)) ? row.discord_email : null;
+  if (!email) {
+    email = str(b.email, 300).toLowerCase();
+    checkEmail(email);
+    await emailFree(c, email);
+  }
+  const salt = randomHex(16);
+  const hash = await hashPassword(b.password, salt);
+  let id;
+  try {
+    const res = await c.env.DB.prepare("INSERT INTO users (username, email, pass_hash, pass_salt, bio, created, discord_id, discord_name) VALUES (?, ?, ?, ?, '', ?, ?, ?)")
+      .bind(username, email, hash, salt, c.now, row.discord_id, row.discord_name)
+      .run();
+    id = res.meta?.last_row_id;
+  } catch {
+    fail(409, "That Discord account already has a Pulse account. Try signing in again.");
+  }
+  await note(c, "signup", c.ip);
+  await oauthDone(c, row);
+  const supporter = await earlySupporter(c, id);
+  const token = await newSession(c, id);
+  return c.reply(201, { token, user: { username, bio: "", created: c.now, email, supporter, avatar: null, has_password: true, discord: row.discord_name } });
+}
+
+// Takes Discord off the account. Only if there's a password to sign in with instead.
+async function discordDisconnect(c) {
+  const u = await auth(c);
+  const b = await body(c);
+  const row = await c.env.DB.prepare("SELECT pass_hash, pass_salt FROM users WHERE id = ?").bind(u.id).first();
+  if (!row.pass_hash) fail(400, "Add a password first, so you can still sign in.");
+  if (!sameText(await hashPassword(String(b.password || "").slice(0, 200), row.pass_salt), row.pass_hash)) fail(401, "That password is wrong.");
+  await c.env.DB.prepare("UPDATE users SET discord_id = NULL, discord_name = NULL WHERE id = ?").bind(u.id).run();
+  return c.reply(200, { user: { ...ownUser(u, c), discord: null } });
+}
+
 async function deleteMe(c) {
   const u = await auth(c);
   const b = await body(c);
   const row = await c.env.DB.prepare("SELECT pass_hash, pass_salt FROM users WHERE id = ?").bind(u.id).first();
-  if (!sameText(await hashPassword(String(b.password || "").slice(0, 200), row.pass_salt), row.pass_hash)) fail(401, "That password is wrong.");
+  if (!row.pass_hash) {
+    // Made with Discord, no password yet: typing the username is the check.
+    if (str(b.confirm, 40).toLowerCase() !== u.username) fail(401, "Type your username to confirm.");
+  } else if (!sameText(await hashPassword(String(b.password || "").slice(0, 200), row.pass_salt), row.pass_hash)) fail(401, "That password is wrong.");
   const db = c.env.DB;
   await db.batch([
+    db.prepare("DELETE FROM oauth WHERE user_id = ?").bind(u.id),
     db.prepare("DELETE FROM reports WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = ?)").bind(u.id),
     db.prepare("DELETE FROM playlists WHERE user_id = ?").bind(u.id),
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(u.id),

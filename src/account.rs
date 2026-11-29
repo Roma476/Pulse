@@ -38,6 +38,16 @@ pub struct Session {
     /// One of Pulse's early supporters: a badge, the Founders theme and a thank-you.
     #[serde(default)]
     pub supporter: bool,
+    /// False for an account made with Discord that hasn't added a password yet.
+    #[serde(default = "yes")]
+    pub has_password: bool,
+    /// The Discord name joined to this account, if any.
+    #[serde(default)]
+    pub discord: Option<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A public profile.
@@ -265,7 +275,9 @@ fn signed_in_as(v: &Value) -> Result<Session, String> {
     let username = v.pointer("/user/username").and_then(Value::as_str).unwrap_or_default().to_string();
     let email = v.pointer("/user/email").and_then(Value::as_str).unwrap_or_default().to_string();
     let supporter = v.pointer("/user/supporter").and_then(Value::as_bool).unwrap_or(false);
-    let s = Session { token, username, email, supporter };
+    let has_password = v.pointer("/user/has_password").and_then(Value::as_bool).unwrap_or(true);
+    let discord = v.pointer("/user/discord").and_then(Value::as_str).map(str::to_owned);
+    let s = Session { token, username, email, supporter, has_password, discord };
     set_session(Some(s.clone()));
     Ok(s)
 }
@@ -374,6 +386,8 @@ pub fn refresh() -> Result<Session, String> {
     let mut s = session().ok_or("Please sign in first.")?;
     s.email = v.pointer("/user/email").and_then(Value::as_str).unwrap_or_default().to_string();
     s.supporter = v.pointer("/user/supporter").and_then(Value::as_bool).unwrap_or(false);
+    s.has_password = v.pointer("/user/has_password").and_then(Value::as_bool).unwrap_or(true);
+    s.discord = v.pointer("/user/discord").and_then(Value::as_str).map(str::to_owned);
     set_session(Some(s.clone()));
     Ok(s)
 }
@@ -441,15 +455,122 @@ pub fn set_bio(bio: &str) -> Result<(), String> {
     call("PUT", "/me", Some(json!({ "bio": bio })), true).map(|_| ())
 }
 
+/// An empty `old` adds a password to an account made with Discord, which has none yet.
 pub fn change_password(old: &str, new: &str) -> Result<(), String> {
-    call("POST", "/me/password", Some(json!({ "old": old, "new": new })), true).map(|_| ())
+    let body = if old.is_empty() { json!({ "new": new }) } else { json!({ "old": old, "new": new }) };
+    call("POST", "/me/password", Some(body), true)?;
+    refresh().map(|_| ())
 }
 
-/// Deletes your account and everything you published.
+/// Deletes your account and everything you published. With no password on the account
+/// (made with Discord), `password` is the username typed to confirm.
 pub fn delete_account(password: &str) -> Result<(), String> {
-    call("DELETE", "/me", Some(json!({ "password": password })), true)?;
+    let key = if session().is_some_and(|s| !s.has_password) { "confirm" } else { "password" };
+    call("DELETE", "/me", Some(json!({ key: password })), true)?;
     set_session(None);
     Ok(())
+}
+
+// ---------------------------------------------------------------- Discord
+
+/// A Discord person with no Pulse account yet: they pick a username and give a birthday
+/// (`discord_finish`).
+#[derive(Debug, Clone, Default)]
+pub struct DiscordNew {
+    ticket: String,
+    verifier: String,
+    pub suggested: String,
+    /// Discord gave no usable email: one has to be typed.
+    pub needs_email: bool,
+}
+
+pub enum Discord {
+    Done(Session),
+    New(DiscordNew),
+}
+
+static DISCORD_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Stops `discord` waiting.
+pub fn discord_cancel() {
+    DISCORD_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Signs in with Discord, or (`link`, signed in) joins Discord to this account. `open` is
+/// given the Discord address to open in the browser. Discord sends the browser back to a port
+/// on this computer with a one-time ticket; it only works together with a secret that never
+/// leaves this function (see server/worker.js). Err("") means it was cancelled.
+pub fn discord(link: bool, open: impl FnOnce(&str)) -> Result<Discord, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering::Relaxed;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Couldn't open a local port for Discord ({e})."))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let verifier = hex(&rand::random::<[u8; 32]>());
+    let challenge = { use sha2::{Digest, Sha256}; hex(&Sha256::digest(verifier.as_bytes())) };
+    let mode = if link { "link" } else { "login" };
+    let v = call("POST", "/auth/start", Some(json!({ "provider": "discord", "mode": mode, "challenge": challenge, "port": port })), link)?;
+    open(v.get("url").and_then(Value::as_str).ok_or("No Discord address came back.")?);
+    DISCORD_CANCEL.store(false, Relaxed);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let ticket = loop {
+        if DISCORD_CANCEL.load(Relaxed) {
+            return Err(String::new());
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("Discord took too long. Please try again.".into());
+        }
+        match listener.accept() {
+            Ok((mut sock, _)) => {
+                let _ = sock.set_nonblocking(false);
+                let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let first = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+                let page = "<!doctype html><meta charset=utf-8><title>Pulse</title><body style=\"margin:0;display:grid;place-items:center;min-height:100vh;background:#0d0d0f;color:#ededed;font:16px system-ui,sans-serif\"><p>You're done. You can close this tab and go back to Pulse.</p>";
+                let _ = write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+                // Anything else (a favicon request) is ignored.
+                if let Some(t) = first.split("ticket=").nth(1).map(|t| t.chars().take_while(char::is_ascii_hexdigit).collect::<String>()).filter(|t| t.len() == 48) {
+                    break t;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err(e) => return Err(format!("Couldn't wait for Discord ({e}).")),
+        }
+    };
+    let v = call("POST", "/auth/claim", Some(json!({ "ticket": ticket, "verifier": verifier })), false)?;
+    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    match v.get("status").and_then(Value::as_str) {
+        Some("signed_in") => signed_in_as(&v).map(Discord::Done),
+        Some("linked") => refresh().map(Discord::Done),
+        Some("new") => Ok(Discord::New(DiscordNew {
+            ticket,
+            verifier,
+            suggested: text("suggested"),
+            needs_email: v.get("needs_email").and_then(Value::as_bool).unwrap_or(true),
+        })),
+        Some("error") => Err(text("message")),
+        _ => Err("That sign-in expired. Please try again.".into()),
+    }
+}
+
+/// Makes the account for a new Discord person. `birthdate` as for `sign_up`.
+pub fn discord_finish(n: &DiscordNew, username: &str, email: &str, birthdate: &str, password: &str) -> Result<Session, String> {
+    let mut b = json!({ "ticket": n.ticket, "verifier": n.verifier, "username": username.trim(), "birthdate": birthdate, "password": password });
+    if n.needs_email {
+        b["email"] = json!(email.trim());
+    }
+    signed_in_as(&call("POST", "/auth/finish", Some(b), false)?)
+}
+
+/// Takes Discord off the account (it needs a password to sign in with instead).
+pub fn discord_disconnect(password: &str) -> Result<(), String> {
+    call("DELETE", "/me/discord", Some(json!({ "password": password })), true)?;
+    refresh().map(|_| ())
 }
 
 /// Songs that can be published: not the ones on your computer (their ids hold file paths).
@@ -549,6 +670,12 @@ pub fn read_link(text: &str) -> Option<Link> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_saved_sessions_have_a_password() {
+        let s: Session = serde_json::from_str(r#"{"token":"t","username":"joe"}"#).unwrap();
+        assert!(s.has_password && s.discord.is_none());
+    }
 
     #[test]
     fn reads_pulse_links() {

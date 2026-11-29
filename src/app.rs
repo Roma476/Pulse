@@ -739,6 +739,8 @@ pub enum AccountDone {
     Checked(crate::account::Session),
     /// A reset code was emailed: the window asks for it next.
     CodeSent(String),
+    /// Discord signed in someone with no Pulse account yet: the window asks for a username.
+    DiscordNew(crate::account::DiscordNew),
     SignedOut,
     Deleted,
     Published {
@@ -773,6 +775,10 @@ pub enum AccountMode {
     Reset,
     /// Add or change your email.
     Email,
+    /// Signed in with Discord for the first time: pick a username and give a birthday.
+    DiscordNew,
+    /// Take Discord off the account.
+    DiscordOff,
 }
 
 /// The account window's fields.
@@ -795,6 +801,10 @@ pub struct AccountDialog {
     pub required: bool,
     /// Shown by itself when Pulse opens: worded as a welcome, with "Not now".
     pub welcome: bool,
+    /// Waiting for the person to finish signing in with Discord in their browser.
+    pub discord_wait: bool,
+    /// DiscordNew: who is signing up.
+    pub discord: Option<crate::account::DiscordNew>,
 }
 
 impl AccountDialog {
@@ -819,6 +829,8 @@ impl AccountDialog {
             note: None,
             required: false,
             welcome: false,
+            discord_wait: false,
+            discord: None,
         }
     }
 }
@@ -3197,10 +3209,37 @@ impl App {
         });
     }
 
+    /// Signs in with Discord, or (`link`) joins it to your account. Opens the browser.
+    pub fn discord_job(&mut self, ctx: &egui::Context, link: bool) {
+        use crate::i18n::tr;
+        let c = ctx.clone();
+        if let Some(d) = &mut self.account_dialog {
+            d.discord_wait = true;
+        } else {
+            self.toast(tr("Finish in your browser, then come back to Pulse."), ctx);
+        }
+        self.account_job(ctx, move || {
+            let open = |u: &str| {
+                c.open_url(egui::OpenUrl::new_tab(u));
+                c.request_repaint();
+            };
+            Ok(match crate::account::discord(link, open)? {
+                crate::account::Discord::New(n) => AccountDone::DiscordNew(n),
+                crate::account::Discord::Done(_) if link => AccountDone::Done { message: tr("Discord connected").to_string(), reload: None },
+                crate::account::Discord::Done(s) => AccountDone::SignedIn(s),
+            })
+        });
+    }
+
     fn receive_account(&mut self, ctx: &egui::Context) {
         while let Ok(r) = self.account_rx.try_recv() {
             self.account_busy = self.account_busy.saturating_sub(1);
+            if let Some(d) = &mut self.account_dialog {
+                d.discord_wait = false;
+            }
             match r {
+                // Cancelled.
+                Err(e) if e.is_empty() => {}
                 Err(e) => match &mut self.account_dialog {
                     Some(d) => d.error = Some(e),
                     None => self.toast(&e, ctx),
@@ -3217,6 +3256,16 @@ impl App {
                 if s.email.is_empty() && self.account_dialog.is_none() {
                     self.account_dialog = Some(AccountDialog::email_required());
                 }
+            }
+            AccountDone::DiscordNew(n) => {
+                let mut d = self.account_dialog.take().unwrap_or_else(|| AccountDialog::new(AccountMode::DiscordNew));
+                d.mode = AccountMode::DiscordNew;
+                d.username = n.suggested.clone();
+                d.password.clear();
+                d.password2.clear();
+                d.error = None;
+                d.discord = Some(n);
+                self.account_dialog = Some(d);
             }
             AccountDone::CodeSent(message) => {
                 if let Some(d) = &mut self.account_dialog {

@@ -328,6 +328,21 @@ pub fn ghost_button(ui: &mut Ui, glyph: &str, label: &str) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A solid accent pill with a large filled icon and a label ("Continue with Discord").
+pub fn icon_pill(ui: &mut Ui, glyph: &str, label: &str) -> Response {
+    let label = tr(label);
+    let g = ui.painter().layout_no_wrap(label.to_owned(), semi(13.5), Color32::WHITE);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 70.0, 36.0), Sense::click());
+    a11y(ui, &resp, WidgetType::Button, || label.to_owned());
+    focus_ring(ui, &resp);
+    let fill = if resp.hot() { pal().accent.gamma_multiply(0.88) } else { pal().accent };
+    ui.painter().rect_filled(rect, CornerRadius::same(18), fill);
+    let left = rect.left() + 20.0;
+    paint_icon(ui.painter(), pos2(left + 10.0, rect.center().y), glyph, filled_icon(20.0), Color32::WHITE);
+    ui.painter().galley(pos2(left + 30.0, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A text "link" (e.g. artist name) that underlines on hover.
 /// The song's artists as links: "Main, Featured 1, Featured 2". Returns the main
 /// artist's link and, if a featured artist was clicked, that artist's id.
