@@ -178,7 +178,7 @@ footer a:hover { text-decoration: underline; }
           <li><strong>Release</strong>When the main branch has a new version number, a GitHub release is published with the installer attached. The installer is signed with Pulse's release key, and the signature goes into the release notes.</li>
           <li><strong>Website</strong>This site lives in the repo's <code>site</code> folder and is published to GitHub Pages on every change. Its download button always fetches the newest installer.</li>
         </ol>
-        <p>Versions follow <code>major.minor.patch</code>: the last number for fixes and small additions, the middle one for bigger features. The changes in each version are listed on its <a href="https://github.com/mercy123xz/Pulse/releases">release page</a>.</p>
+        <p>Versions follow <code>major.minor.patch</code>: the last number for fixes and small additions, the middle one for bigger features. The changes in each version are listed on its <a href="/PulseSetup.exe">release page</a>.</p>
         <h3>Updating</h3>
         <p>Once a day, Pulse asks GitHub whether there's a newer version and offers to install it. Before running a downloaded installer, Pulse checks two things: that the file matches the checksum GitHub lists for it, and that it carries a valid signature from Pulse's release key, whose public half is built into Pulse. If either check fails, the installer isn't run, and Pulse opens the release page instead. You can turn update checks off in Settings.</p>
       </section>
@@ -422,7 +422,7 @@ cargo run --release</code></pre>
         <h2 id="help-h">If something goes wrong</h2>
         <h3>"Windows protected your PC"</h3>
         <p>Windows SmartScreen shows this for apps that aren't widely downloaded yet, and Pulse is still new. Click <em>More info</em>, then <em>Run anyway</em>. It can show again for a new version, until more people have installed it.</p>
-        <p>Pulse is open source, and every installer is built in public on GitHub, so you can check exactly what you're running. You can also <a href="https://www.virustotal.com/gui/file/30df3a255756e04b3ba68929d413888adbd8e922ad4345ade657209fe89770b0">see the 1.3.0 installer's scan by 70+ antivirus engines on VirusTotal</a>.</p>
+        <p>Pulse is open source, and every installer is built in public on GitHub, so you can check exactly what you're running. You can also <a href="https://www.virustotal.com/gui/file/aacf81d1c7d625c1221db812765baa03651a6ec246aaafe6dc2b7438d221d7fa">see the 1.5.0 installer's scan by 70+ antivirus engines on VirusTotal</a>.</p>
         <h3>The first song takes a while</h3>
         <p>Pulse is downloading its playback tools (about 70 MB, once). The player bar shows the progress. After that, songs start in a few seconds.</p>
         <h3>A song won't play</h3>
@@ -450,7 +450,7 @@ cargo run --release</code></pre>
       <a href="../">Home</a>
       <a href="../download/">Download</a>
       <a href="https://github.com/mercy123xz/Pulse">Source code</a>
-      <a href="https://github.com/mercy123xz/Pulse/releases">All releases</a>
+      <a href="/download/older/">All releases</a>
       <a href="https://github.com/mercy123xz/Pulse/issues">Report a problem</a>
       <a href="../privacy/">Privacy</a>
       <a href="https://discord.gg/yMy3PSyhGM">Discord</a>

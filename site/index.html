@@ -90,6 +90,14 @@ h2 em { font-style: normal; }
 .btn-primary:hover svg { transform: translateY(2px); }
 .btn-ghost { color: var(--text); background: transparent; border-color: var(--border); }
 .btn-ghost:hover { border-color: color-mix(in srgb, var(--text) 30%, var(--border)); background: var(--surface); }
+.older { display: inline-flex; align-items: center; gap: .4rem; margin-top: .3rem; padding: .7rem 0; font-size: .9rem; color: var(--muted); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--muted) 40%, transparent); text-underline-offset: 4px;
+  transition: transform .5s var(--ease-out), color .25s ease, text-decoration-color .25s ease; }
+.older svg { transition: transform .35s var(--ease); }
+.older:hover { color: var(--text); text-decoration-color: currentColor; }
+.older:hover svg { transform: translateX(3px); }
+.older:active { transform: scale(.97); transition-duration: .08s; }
+.older:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { .older, .older svg { transition: none; } }
 .btn-lg { padding: 1.1rem 1.7rem; font-size: 1.05rem; }
 /* ---------- Hero ---------- */
 .hero { position: relative; padding: 9rem 0 3rem; overflow: clip; }
@@ -376,7 +384,8 @@ html[data-intro="intro"] .hero-ed > * { opacity: 0; transform: translateY(18px);
               Download for Windows
             </a>
           </div>
-          <p class="meta rise" style="--i:4"><span>Free and open source</span><span>Windows 10 and 11</span><span>Version <span class="js-version">1.2.0</span></span><span>about 10 MB</span><span>no administrator password</span></p>
+          <a class="older rise" style="--i:3" href="/download/older/">Older versions <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m0 0-6-6m6 6-6 6"/></svg></a>
+          <p class="meta rise" style="--i:4"><span>Free and open source</span><span>Windows 10 and 11</span><span>Version <span class="js-version">1.5.1</span></span><span>about 10 MB</span><span>no administrator password</span></p>
         </div>
       <div class="hero-shot rise" style="--i:5">
         <figure class="shot screen demo-video">
@@ -530,10 +539,11 @@ html[data-intro="intro"] .hero-ed > * { opacity: 0; transform: translateY(18px);
           <div class="cta">
             <a class="btn btn-primary btn-lg js-download" href="download/" data-magnetic>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
-              Download Pulse <span class="js-version">1.2.0</span>
+              Download Pulse <span class="js-version">1.5.1</span>
             </a>
             <a class="btn btn-ghost btn-lg" href="docs/">Read the docs</a>
           </div>
+          <a class="older" href="/download/older/">Older versions <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m0 0-6-6m6 6-6 6"/></svg></a>
           <small>Windows may show "Windows protected your PC", because Pulse is new and not widely downloaded yet. Click <em>More info</em>, then <em>Run anyway</em>. The first song you play takes a moment longer while Pulse sets up YouTube playback (about 70 MB, once).</small>
         </div>
       </div>
@@ -550,26 +560,26 @@ html[data-intro="intro"] .hero-ed > * { opacity: 0; transform: translateY(18px);
         </figure>
         <div class="js-releases">
           <article class="rel">
-            <header><b>Pulse 1.2.0</b><span class="tag">Latest</span></header>
+            <header><b>Pulse 1.5.1</b><span class="tag">Latest</span></header>
             <ul>
-              <li><b>A welcome intro</b> with its own beat each time you open Pulse, and "Welcome back, @you"</li>
-              <li><b>Pick artists you like:</b> your home page fills with music like theirs</li>
-              <li>Sign in on the website, and a Privacy Policy page</li>
-              <li>Discord status works with Legcord and Vesktop (turn on Rich Presence)</li>
+              <li><b>Updates come from this site</b>, so Pulse can update even when GitHub is down</li>
+              <li>A page with every older version, if you need one</li>
+              <li>Videos where someone reacts to a song are skipped, so you get the real song</li>
+              <li>A saved video that turns out to be wrong is checked again before it plays</li>
             </ul>
           </article>
           <article class="rel">
-            <header><b>Pulse 1.1.0</b></header>
+            <header><b>Pulse 1.5.0</b></header>
             <ul>
-              <li><b>Forgot your password?</b> Get a code by email and choose a new one</li>
-              <li>Sign in with your username or your email address</li>
-              <li>New accounts add an email, and older accounts are asked for one</li>
-              <li>A spare copy of your library: a damaged save is recovered by itself</li>
-              <li>Discord status shows whether it's connected, and lighter CPU use offline</li>
+              <li><b>Search knows your taste:</b> your likes, follows and plays shape the results</li>
+              <li>Links work everywhere, and songs start sooner</li>
+              <li>If YouTube has no good match, Pulse tries SoundCloud</li>
+              <li>Open folder opens Explorer, and the window no longer opens squashed</li>
+              <li>The intro plays in every mode, even with Reduce motion on</li>
             </ul>
           </article>
         </div>
-        <a class="all" href="https://github.com/mercy123xz/Pulse/releases">All releases and full notes</a>
+        <a class="all" href="/download/older/">All releases and full notes</a>
       </div>
       <div class="panel" aria-labelledby="reqs-title">
         <h3 id="reqs-title"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System requirements</h3>
@@ -592,7 +602,7 @@ html[data-intro="intro"] .hero-ed > * { opacity: 0; transform: translateY(18px);
     <nav aria-label="Footer">
       <a href="docs/">Docs</a>
       <a href="https://github.com/mercy123xz/Pulse">Source code</a>
-      <a href="https://github.com/mercy123xz/Pulse/releases">All releases</a>
+      <a href="/download/older/">All releases</a>
       <a href="https://github.com/mercy123xz/Pulse/issues">Report a problem</a>
       <a href="privacy/">Privacy</a>
       <a href="terms/">Terms</a>
@@ -606,56 +616,11 @@ html[data-intro="intro"] .hero-ed > * { opacity: 0; transform: translateY(18px);
   </div>
 </footer>
 <script>
-// One call to GitHub's release list feeds the download buttons (straight to the newest
-// installer) and "What's new". If GitHub can't be reached, the buttons go to download/,
-// which does the same, and "What's new" keeps the notes written into the page.
-(function () {
-  var KEY = "pulse-releases";
-  var esc = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
-  // Release notes are Markdown: keep the bullet points, with **bold** and `code`.
-  function bullets(body) {
-    return String(body || "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/)
-      .filter(function (l) { return /^\s*[-*]\s+/.test(l); })
-      .map(function (l) {
-        return esc(l.replace(/^\s*[-*]\s+/, "")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>").replace(/\[(.+?)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
-      });
-  }
-  function apply(list) {
-    var latest = list[0];
-    if (!latest) return;
-    if (latest.url) {
-      document.querySelectorAll(".js-download").forEach(function (a) { a.href = latest.url; });
-      document.querySelectorAll(".js-version").forEach(function (s) { s.textContent = latest.version; });
-    }
-    var box = document.querySelector(".js-releases");
-    if (!box) return;
-    var html = list.slice(0, 3).map(function (r, i) {
-      var items = r.items.slice(0, 4).map(function (t) { return "<li>" + t + "</li>"; }).join("");
-      var extra = r.items.length - 4;
-      var date = r.date ? new Date(r.date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
-      return '<article class="rel"><header><b>Pulse ' + esc(r.version) + "</b>" + (i === 0 ? '<span class="tag">Latest</span>' : "") +
-        (date ? '<time datetime="' + esc(r.date) + '">' + esc(date) + "</time>" : "") + "</header>" +
-        (items ? "<ul>" + items + "</ul>" : "") +
-        '<a class="more" href="' + esc(r.page) + '">' + (extra > 0 ? "See all " + r.items.length + " changes" : "Release notes") + "</a></article>";
-    }).join("");
-    if (html) box.innerHTML = html;
-  }
-  try {
-    var saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
-    if (saved && Date.now() - saved.at < 6e5) { apply(saved.list); return; }
-  } catch (e) {}
-  fetch("https://api.github.com/repos/mercy123xz/Pulse/releases?per_page=6", { headers: { Accept: "application/vnd.github+json" } })
-    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
-    .then(function (rels) {
-      var list = rels.filter(function (r) { return !r.draft && !r.prerelease; }).map(function (r) {
-        var exe = (r.assets || []).find(function (a) { return /\.exe$/i.test(a.name); });
-        return { version: String(r.tag_name || "").replace(/^v/, ""), date: r.published_at, page: r.html_url, url: exe ? exe.browser_download_url : "", items: bullets(r.body) };
-      });
-      apply(list);
-      try { sessionStorage.setItem(KEY, JSON.stringify({ at: Date.now(), list: list })); } catch (e) {}
-    })
-    .catch(function () {});
-})();
+// The Download buttons go to download/, which serves the newest installer. latest.json only
+// says which version that is.
+fetch("/latest.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (m) {
+  if (m.version) document.querySelectorAll(".js-version").forEach(function (s) { s.textContent = m.version; });
+}).catch(function () {});
 
 // Gallery: any screenshot opens full size; arrows or swipe go through the rest.
 (function () {

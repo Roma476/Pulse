@@ -52,37 +52,22 @@ a:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 3px; bo
   <svg class="logo" viewBox="0 0 30 30" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs><rect width="30" height="30" rx="8" fill="url(#g)"/><g fill="#fff"><rect x="7" y="12" width="2.4" height="6" rx="1.2"/><rect x="11" y="8.5" width="2.4" height="13" rx="1.2"/><rect x="15" y="6" width="2.4" height="18" rx="1.2"/><rect x="19" y="10" width="2.4" height="10" rx="1.2"/><rect x="23" y="13" width="2.4" height="4" rx="1.2"/></g></svg>
   <h1 id="title">Getting the latest Pulse…</h1>
   <p id="status" role="status">Your download will start in a moment.</p>
-  <a class="btn" id="manual" href="https://github.com/mercy123xz/Pulse/releases/latest">Download manually</a>
-  <p class="note">Windows may say "Windows protected your PC", because Pulse is new and not widely downloaded yet. Click <em>More info</em>, then <em>Run anyway</em>. It's safe: Pulse is open source, every installer is built in public on GitHub, and you can <a href="https://www.virustotal.com/gui/file/30df3a255756e04b3ba68929d413888adbd8e922ad4345ade657209fe89770b0">see this installer's scan by 70+ antivirus engines on VirusTotal</a>.</p>
+  <a class="btn" id="manual" href="/PulseSetup.exe">Download Pulse</a>
+  <p class="note">Windows may say "Windows protected your PC", because Pulse is new and not widely downloaded yet. Click <em>More info</em>, then <em>Run anyway</em>. It's safe: Pulse is open source, every installer is built in public on GitHub, and you can <a href="https://www.virustotal.com/gui/file/aacf81d1c7d625c1221db812765baa03651a6ec246aaafe6dc2b7438d221d7fa">see Pulse 1.5.0's scan by 70+ antivirus engines on VirusTotal</a>.</p>
   <p class="note"><a href="../">Back to the Pulse website</a> · <a href="../docs/">Docs</a></p>
 </main>
 <script>
-// Finds the newest installer on GitHub and starts downloading it right away.
-(function () {
-  var title = document.getElementById("title");
-  var status = document.getElementById("status");
-  var manual = document.getElementById("manual");
-  fetch("https://api.github.com/repos/mercy123xz/Pulse/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
-    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
-    .then(function (rel) {
-      var exe = (rel.assets || []).find(function (a) { return /\.exe$/i.test(a.name); });
-      if (!exe) throw new Error("no installer");
-      var version = String(rel.tag_name || "").replace(/^v/, "");
-      var mb = (exe.size / 1048576).toFixed(1);
-      title.textContent = "Downloading Pulse " + version;
-      status.textContent = exe.name + " (" + mb + " MB) should be downloading now. If it isn't, use the button below.";
-      manual.href = exe.browser_download_url;
-      manual.textContent = "Download Pulse " + version;
-      document.title = "Downloading Pulse " + version;
-      window.location.href = exe.browser_download_url;
-    })
-    .catch(function () {
-      title.textContent = "Download Pulse";
-      status.textContent = "Couldn't reach GitHub to find the newest version. The button below opens the latest release.";
-    });
-})();
+// Installers are hosted on this site. latest.json says which version is current.
+fetch("/latest.json", { cache: "no-store" }).then(r => r.json()).catch(() => ({})).then(m => {
+  const v = m.version ? " " + m.version : "";
+  document.getElementById("title").textContent = "Downloading Pulse" + v;
+  document.getElementById("status").textContent = "Pulse" + v + " should be downloading now. If it isn't, use the button below.";
+  document.getElementById("manual").textContent = "Download Pulse" + v;
+  document.title = "Downloading Pulse" + v;
+  window.location.href = "/PulseSetup.exe";
+});
 </script>
-<noscript><p style="text-align:center">JavaScript is off: use the button above to open the latest release.</p></noscript>
+
 <script src="../ask.js" defer></script>
 <script src="../site.js" defer></script>
 </body>
